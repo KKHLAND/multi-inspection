@@ -1,49 +1,50 @@
-/* ===== 디자인 토큰 (원본 생기부 점검 Lab과 동일한 디자인 시스템) ===== */
+/* ===== 디자인 토큰 (다중 점검 전용 딥 틸·슬레이트 팔레트) ===== */
 :root {
-  --bg: #f6f7fb;
-  --bg-grad: radial-gradient(1200px 500px at 85% -10%, #e9e8ff 0%, transparent 60%), radial-gradient(900px 400px at -10% 0%, #e6f4ff 0%, transparent 55%);
+  --bg: #f4f7f8;
+  --bg-grad: radial-gradient(1200px 500px at 85% -10%, #d5f3ef 0%, transparent 58%), radial-gradient(900px 420px at -10% 0%, #dceeff 0%, transparent 54%);
   --surface: #ffffff;
-  --surface-2: #f3f4f8;
-  --surface-3: #eceef5;
-  --line: #e4e6ee;
-  --line-strong: #d3d6e2;
-  --text: #171a26;
-  --text-2: #4a5065;
-  --text-3: #8a90a6;
-  --accent: #5b5bd6;
-  --accent-2: #7c6cf2;
-  --accent-soft: #eeedff;
-  --accent-text: #4343b8;
-  --ok: #12a37a;
-  --ok-soft: #e3f7f0;
+  --surface-2: #f1f5f6;
+  --surface-3: #e7eef0;
+  --line: #dde6e9;
+  --line-strong: #c8d6db;
+  --text: #102026;
+  --text-2: #3e525b;
+  --text-3: #748892;
+  --accent: #0f766e;
+  --accent-2: #0891b2;
+  --accent-3: #0284c7;
+  --accent-soft: #e3f6f4;
+  --accent-text: #0d5e58;
+  --ok: #16a34a;
+  --ok-soft: #e6f9ed;
   --warn: #d97706;
   --warn-soft: #fff4e0;
   --bad: #e5484d;
   --lv-bad: #dc2626; /* 점검 '위반' */
   --lv-warn: #eab308; /* 점검 '주의' */
   --bad-soft: #ffebec;
-  --shadow-sm: 0 1px 2px rgba(20, 24, 40, .05), 0 1px 1px rgba(20, 24, 40, .03);
-  --shadow: 0 8px 28px -10px rgba(30, 34, 70, .16), 0 2px 6px rgba(30, 34, 70, .05);
+  --shadow-sm: 0 1px 2px rgba(15, 35, 42, .05), 0 1px 1px rgba(15, 35, 42, .03);
+  --shadow: 0 8px 28px -10px rgba(15, 65, 72, .16), 0 2px 6px rgba(15, 45, 52, .05);
   --radius: 16px;
   --radius-sm: 10px;
-  --c1: #5b5bd6; --c2: #0d9488; --c3: #c2410c; --c4: #2563eb; --c5: #9333ea; --c6: #16a34a; --c7: #db2777; --c8: #ca8a04; --c9: #64748b;
+  --c1: #0f766e; --c2: #0891b2; --c3: #c2410c; --c4: #2563eb; --c5: #9333ea; --c6: #16a34a; --c7: #db2777; --c8: #ca8a04; --c9: #64748b;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0d0f17; --bg-grad: radial-gradient(1000px 480px at 85% -10%, #1f1d4a 0%, transparent 60%), radial-gradient(800px 400px at -10% 0%, #0f2a3a 0%, transparent 55%);
-    --surface: #151826; --surface-2: #1b1f30; --surface-3: #232840; --line: #262b40; --line-strong: #343a55;
-    --text: #eceef7; --text-2: #b4b9cf; --text-3: #7d839c; --accent: #8b87ff; --accent-2: #a78bfa; --accent-soft: #24234a; --accent-text: #b9b6ff;
-    --ok-soft: #0f2c25; --warn-soft: #2f2410; --bad-soft: #33171a;
+    --bg: #0b1215; --bg-grad: radial-gradient(1000px 480px at 85% -10%, #10353a 0%, transparent 58%), radial-gradient(800px 400px at -10% 0%, #0d2538 0%, transparent 54%);
+    --surface: #121c21; --surface-2: #18252c; --surface-3: #20313a; --line: #243640; --line-strong: #324956;
+    --text: #ebf3f5; --text-2: #b0c4cc; --text-3: #78909b; --accent: #2dd4bf; --accent-2: #38bdf8; --accent-3: #67e8f9; --accent-soft: #133438; --accent-text: #5eead4;
+    --ok: #22c55e; --ok-soft: #102e1f; --warn-soft: #2f2410; --bad-soft: #33171a;
     --shadow-sm: 0 1px 2px rgba(0,0,0,.4); --shadow: 0 10px 30px -12px rgba(0,0,0,.6);
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0d0f17; --bg-grad: radial-gradient(1000px 480px at 85% -10%, #1f1d4a 0%, transparent 60%), radial-gradient(800px 400px at -10% 0%, #0f2a3a 0%, transparent 55%);
-  --surface: #151826; --surface-2: #1b1f30; --surface-3: #232840; --line: #262b40; --line-strong: #343a55;
-  --text: #eceef7; --text-2: #b4b9cf; --text-3: #7d839c; --accent: #8b87ff; --accent-2: #a78bfa; --accent-soft: #24234a; --accent-text: #b9b6ff;
-  --ok-soft: #0f2c25; --warn-soft: #2f2410; --bad-soft: #33171a;
+  --bg: #0b1215; --bg-grad: radial-gradient(1000px 480px at 85% -10%, #10353a 0%, transparent 58%), radial-gradient(800px 400px at -10% 0%, #0d2538 0%, transparent 54%);
+  --surface: #121c21; --surface-2: #18252c; --surface-3: #20313a; --line: #243640; --line-strong: #324956;
+  --text: #ebf3f5; --text-2: #b0c4cc; --text-3: #78909b; --accent: #2dd4bf; --accent-2: #38bdf8; --accent-3: #67e8f9; --accent-soft: #133438; --accent-text: #5eead4;
+  --ok: #22c55e; --ok-soft: #102e1f; --warn-soft: #2f2410; --bad-soft: #33171a;
   --shadow-sm: 0 1px 2px rgba(0,0,0,.4); --shadow: 0 10px 30px -12px rgba(0,0,0,.6);
   color-scheme: dark;
 }
@@ -103,7 +104,7 @@ main { max-width: 1360px; margin: 0 auto; padding: 28px 20px 80px; }
 .hero { text-align: center; margin-bottom: 24px; }
 .eyebrow { display: inline-block; margin: 0 0 14px; padding: 5px 12px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 13px; font-weight: 600; }
 .hero h1 { margin: 0; font-size: clamp(30px, 5vw, 44px); line-height: 1.24; letter-spacing: -0.035em; font-weight: 800; }
-.grad { background: linear-gradient(120deg, var(--accent), var(--accent-2) 55%, #e879f9); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.grad { background: linear-gradient(120deg, var(--accent), var(--accent-2) 55%, var(--accent-3)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .lead { max-width: 650px; margin: 14px auto 0; color: var(--text-2); font-size: 16px; }
 
 /* 파일명 숫자 지정 안내 배너 */
@@ -474,7 +475,7 @@ mark { background: color-mix(in srgb, var(--warn) 30%, transparent); color: inhe
   .print-root th, .print-root td { border: 1px solid #ccc; padding: 4pt 6pt; text-align: left; }
   .print-root th { background: #f2f3f7; font-weight: 700; }
   .print-root .p-stu { margin-top: 14pt; page-break-before: auto; }
-  .print-root .p-stu h2 { font-size: 12.5pt; color: #2f2f8f; margin: 0 0 6pt; padding-bottom: 3pt; border-bottom: 1.5pt solid #2f2f8f; break-after: avoid; }
+  .print-root .p-stu h2 { font-size: 12.5pt; color: #0f766e; margin: 0 0 6pt; padding-bottom: 3pt; border-bottom: 1.5pt solid #0f766e; break-after: avoid; }
   .print-root .p-item { break-inside: avoid; border-left: 3pt solid #999; padding: 4pt 0 4pt 8pt; margin-bottom: 7pt; }
   .print-root .p-item.bad { border-left-color: #dc2626; }
   .print-root .p-item.warn { border-left-color: #d97706; }
