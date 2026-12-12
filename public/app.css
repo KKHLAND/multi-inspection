@@ -76,6 +76,12 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 13px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
 .chip svg.i { width: 15px; height: 15px; }
 .chip-safe { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, var(--line)); background: var(--ok-soft); }
+.chip-mcp { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 32%, var(--line)); background: var(--accent-soft); font-weight: 600; }
+.chip-mcp:hover { border-color: var(--accent); }
+.mcp-url-box { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); background: var(--accent-soft); }
+.mcp-url-box code { flex: 1; min-width: 200px; background: none !important; padding: 0 !important; font-size: 13px !important; word-break: break-all; }
+.mcp-pre { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); overflow-x: auto; font-size: 12.2px; line-height: 1.5; }
+.mcp-pre code { background: none !important; padding: 0 !important; font-weight: 500 !important; color: var(--text) !important; }
 .icon-btn { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text-2); }
 .icon-btn:hover { color: var(--text); border-color: var(--line-strong); }
 
@@ -451,7 +457,7 @@ mark { background: color-mix(in srgb, var(--warn) 30%, transparent); color: inhe
 @media (max-width: 720px) {
   main { padding: 18px 16px 64px; }
   .topbar-inner { padding: 10px 16px; }
-  .chip-safe .lbl { display: none; }
+  .chip-safe .lbl, .chip-mcp .lbl { display: none; }
   .flow { grid-template-columns: 1fr 1fr; }
   .assure { grid-template-columns: 1fr; }
   .stat-row { grid-template-columns: repeat(2, 1fr); }

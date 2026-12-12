@@ -106,4 +106,112 @@ import { runRules, parseCustomTerms } from "../public/inspect-rules.js";
   assert.ok(!t1.includes("2등급"));
 }
 
+// 4) 영어 약자 허용·상호명 금지·전공자용 전문 약어 자제 기준 검증
+{
+  const allowedStudent = {
+    attendance: [],
+    creative: [
+      { grade: 1, area: "진로활동", hours: 15, text: "CEO, PD, UCC, SNS, PPT, IT, TV, PAPS와 관련된 주제를 탐구해 발표함." },
+    ],
+    grades: [],
+    seteuk: [
+      { grade: 1, kind: "일반", subject: "통합과학", text: "AI, DNA, LED, GPS, MRI 원리를 조사하고 길이 15cm, 거리 10m, 질량 2kg, 넓이 4m2, 소음 55dB, 기압 1013hPa를 측정해 분석함." },
+    ],
+    reading: [],
+    behavior: [],
+  };
+  const allowedHits = runRules(allowedStudent);
+  assert.equal(allowedHits.length, 0, `expected 0 issues for allowed abbreviations/units, got: ${JSON.stringify(allowedHits)}`);
+
+  const brandStudent = {
+    attendance: [],
+    creative: [
+      { grade: 1, area: "자율활동", hours: 10, text: "YouTube, Instagram, Google, Google Classroom, AWS, LG 사례를 비교 분석함." },
+    ],
+    grades: [],
+    seteuk: [],
+    reading: [],
+    behavior: [],
+  };
+  const brandHits = runRules(brandStudent);
+  const brandQuotes = new Set(brandHits.filter((x) => x.category === "상호·서비스명" && x.level === "위반").map((x) => x.quote));
+  for (const b of ["YouTube", "Instagram", "Google", "Google Classroom", "AWS", "LG"]) {
+    assert.ok(brandQuotes.has(b), `expected brand violation for ${b}, got: ${JSON.stringify([...brandQuotes])}`);
+  }
+  assert.equal(brandHits.filter((x) => x.category === "영문 표기").length, 0, "flagged brand tokens should not be double-flagged as 영문 표기");
+
+  const jargonStudent = {
+    attendance: [],
+    creative: [],
+    grades: [],
+    seteuk: [
+      { grade: 2, kind: "일반", subject: "생명과학Ⅰ", text: "CRISPR 유전자 편집과 ELISA 분석, FPGA 설계 원리를 비교 탐구함." },
+    ],
+    reading: [],
+    behavior: [],
+  };
+  const jargonHits = runRules(jargonStudent);
+  const enHit = jargonHits.find((x) => x.category === "영문 표기");
+  assert.ok(enHit, "expected 영문 표기 warning for specialized jargon abbreviations");
+  assert.equal(enHit.level, "주의");
+  assert.ok(enHit.quote.includes("CRISPR") && enHit.quote.includes("ELISA") && enHit.quote.includes("FPGA"));
+  assert.ok(enHit.fix.includes("학업성적관리위원회"));
+}
+
+// 5) 2026 강화 기준(과제형 수행평가·R&E·ISBN·자격증), 대입 블라인드(교명·교훈·상징·학교유형·지역/교육청·대학/기관), 우회 표현(특강·캠프) 및 오탐 방지 검증
+{
+  const badStudent = {
+    attendance: [],
+    creative: [
+      { grade: 1, area: "자율활동", hours: 20, text: "OO고 축제에서 부스를 운영함. 본교의 특색 사업인 청솔제에 참여하여 활동함. 본교의 교훈인 '성실과 창의'를 실천하며 학교 상징인 목련을 주제로 디자인함." },
+      { grade: 1, area: "진로활동", hours: 15, text: "남양주시 소재 하천의 수질을 검사함. 경기도교육청 주최 프로그램에 참여함. OO대학교 교수님의 특강을 듣고 OO박물관 견학 후 소감을 정리함." },
+      { grade: 1, area: "동아리활동", hours: 20, text: "과학고 심화 기자재를 활용해 실험함. 외고 전공어 발표활동과 기숙사 생활을 하며 과학 캠프에 참여함." },
+    ],
+    grades: [],
+    seteuk: [
+      { grade: 2, kind: "일반", subject: "통합과학", text: "과제형 수행평가로 R&E 활동을 진행하고 ISBN을 등록해 도서를 출간함. 국가기술자격과 IELTS 성적을 바탕으로 탐구함." },
+    ],
+    reading: [],
+    behavior: [],
+  };
+  const hits = runRules(badStudent);
+  const has = (cat, level, qSub) => hits.some((x) => x.category === cat && (!level || x.level === level) && (!qSub || x.quote.includes(qSub)));
+
+  assert.ok(has("학교명", "위반", "OO고"), "OO고 누락");
+  assert.ok(has("고교 블라인드(교훈·상징)", "위반", "특색 사업"), "본교 특색 사업 누락");
+  assert.ok(has("고교 블라인드(교훈·상징)", "위반", "교훈"), "본교 교훈 누락");
+  assert.ok(has("고교 블라인드(교훈·상징)", "위반", "상징"), "학교 상징 누락");
+  assert.ok(has("고교 블라인드(지역·지자체)", "위반", "남양주시"), "남양주시 누락");
+  assert.ok(has("고교 블라인드(지역·지자체)", "위반", "경기도교육청"), "경기도교육청 누락");
+  assert.ok(has("대학명", "위반", "OO대학교"), "OO대학교 누락");
+  assert.ok(has("기관명", "위반", "OO박물관"), "OO박물관 누락");
+  assert.ok(has("고교 블라인드(학교 유형)", "위반", "과학고"), "과학고 누락");
+  assert.ok(has("고교 블라인드(학교 유형)", "위반", "외고"), "외고 누락");
+  assert.ok(has("고교 블라인드(학교 유형)", "위반", "기숙사"), "기숙사 누락");
+  assert.ok(has("우회 표현(특강·캠프)", "주의", "특강"), "특강 우회 표현 누락");
+  assert.ok(has("우회 표현(특강·캠프)", "주의", "캠프"), "캠프 우회 표현 누락");
+  assert.ok(has("과제형 수행평가", "위반", "과제형 수행평가"), "과제형 수행평가 누락");
+  assert.ok(has("소논문·연구보고서", "주의", "R&E"), "R&E 누락");
+  assert.ok(has("논문·출판", "위반", "ISBN"), "ISBN 누락");
+  assert.ok(has("자격증", "위반", "국가기술자격"), "국가기술자격 누락");
+  assert.ok(has("공인어학·인증시험", "위반", "IELTS"), "IELTS 누락");
+
+  // 올바른 수정 사례 및 일반 어휘 오탐 방지 검증
+  const cleanStudent = {
+    attendance: [],
+    creative: [
+      { grade: 1, area: "자율활동", hours: 20, text: "교내 축제에서 부스를 운영함. 학교의 교육 목표를 실천하며 식물을 주제로 디자인함." },
+      { grade: 1, area: "진로활동", hours: 15, text: "지역 소재 하천의 수질을 검사함. 교육청 주최 프로그램에 참여함. 지역 박물관 견학 후 탐구 보고서를 정리함." },
+    ],
+    grades: [],
+    seteuk: [
+      { grade: 1, kind: "일반", subject: "통합사회", text: "전문 실험 기자재를 활용해 실험함. 전공어 발표 활동에서 역사적 교훈을 분석하고 탐구 소재를 선정해 동영상 플랫폼을 활용한 콘텐츠를 제작함." },
+    ],
+    reading: [],
+    behavior: [],
+  };
+  const cleanHits = runRules(cleanStudent);
+  assert.equal(cleanHits.length, 0, `expected 0 issues for clean blind-compliant text, got: ${JSON.stringify(cleanHits)}`);
+}
+
 console.log("inspect-batch test: PASS");

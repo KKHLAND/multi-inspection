@@ -17,6 +17,7 @@
         <span class="brand-name">생기부 다중 점검 <b>Lab</b></span>
       </a>
       <div class="topbar-actions">
+        <button class="chip chip-mcp" id="mcpBtn" type="button" title="Claude · ChatGPT용 MCP 연결 안내"><span data-icon="link"></span><span class="lbl">MCP 연결 안내</span></button>
         <button class="chip chip-safe" id="privacyBtn" type="button"><span data-icon="shield"></span><span class="lbl">개인정보 보호 안내</span></button>
         <button class="chip chip-key" id="keyBtn" type="button" title="API 설정"><span class="kdot" id="keyDot"></span><span data-icon="key"></span><span id="keyLabel">API 설정</span></button>
         <button class="icon-btn" id="themeBtn" type="button" aria-label="화면 테마 전환"><span data-icon="moon"></span></button>
@@ -142,6 +143,66 @@
         <li class="warn">Gemini <b>무료 등급</b> API 키를 쓰면 Google이 입력을 서비스 개선에 활용할 수 있습니다. 실제 학생 자료에는 <b>유료(결제) 등급</b> 키를 권장합니다.</li>
       </ul>
       <button class="btn-primary" value="close">확인했습니다</button>
+    </form>
+  </dialog>
+
+  <dialog id="mcpDlg" class="dlg dlg-key dlg-mcp">
+    <form method="dialog">
+      <div class="dlg-top">
+        <h3><span data-icon="link"></span>Claude · ChatGPT용 MCP 연결 안내</h3>
+        <button class="icon-btn" value="close" aria-label="닫기" formnovalidate><span data-icon="x"></span></button>
+      </div>
+      <p class="dlg-lead">이 앱과 같은 <b>2026 기재요령 · 대입 블라인드 · 영어 약자 · NEIS 바이트</b> 점검 엔진을 Claude, ChatGPT, Antigravity, Cursor 채팅창에서 바로 호출할 수 있습니다. (무료 · API 키 불필요 · 서버 미저장)</p>
+
+      <div class="mcp-url-box">
+        <code id="mcpEndpointUrl">https://saenggibu-inspect-mcp.vercel.app/api/mcp</code>
+        <button class="btn-primary sm" type="button" id="mcpCopyUrl"><span data-icon="copy"></span>주소 복사</button>
+      </div>
+
+      <ol class="steps">
+        <li>
+          <span class="sn">1</span>
+          <div><b>Claude (웹 · 데스크톱)</b>
+            <p><b>설정(Settings) → 플러그인 → 커넥터(Connectors) → 커스텀 커넥터 추가</b>에서 이름(예: <code>생기부 점검</code>)과 위 MCP 주소를 붙여넣어 저장하세요.</p>
+          </div>
+        </li>
+        <li>
+          <span class="sn">2</span>
+          <div><b>ChatGPT (웹)</b>
+            <p><b>설정 → 앱 및 커넥터(Apps &amp; Connectors)</b>에서 사용자 지정 MCP 커넥터를 추가하고 위 주소를 입력하세요.</p>
+          </div>
+        </li>
+        <li>
+          <span class="sn">3</span>
+          <div><b>Antigravity · Cursor · Claude Code (JSON)</b>
+            <p>MCP 설정 파일에 아래 JSON을 추가하세요.</p>
+            <pre class="mcp-pre"><code id="mcpJsonSnippet">{
+  "mcpServers": {
+    "saenggibu-inspect": {
+      "url": "https://saenggibu-inspect-mcp.vercel.app/api/mcp"
+    }
+  }
+}</code></pre>
+            <button class="btn-ghost sm" type="button" id="mcpCopyJson" style="margin-top:8px"><span data-icon="copy"></span>JSON 설정 복사</button>
+          </div>
+        </li>
+      </ol>
+
+      <details class="key-help" style="margin-top:0;border-top:0;padding-top:0">
+        <summary>제공 도구(5종) · 질문 예시 · 오프라인 실행</summary>
+        <ul>
+          <li><b>제공 도구</b> — <code>inspect_saenggibu_text</code>(종합 점검), <code>check_blind_violations</code>(블라인드 집중 점검), <code>check_english_abbreviations</code>(영어 약자·단위), <code>get_prohibited_rules</code>(2026 금지 규정·사례표 조회), <code>check_neis_bytes</code>(바이트 계산)</li>
+          <li><b>질문 예시</b> — “아래 2학년 세특 문장에 2026 기재 금지 항목, 블라인드 위반, 영어 약자 문제가 있는지 점검해 줘.”</li>
+          <li><b>완전 오프라인(로컬 stdio)</b> — 외부 서버 연결 없이 PC에서만 실행하려면 <a href="https://github.com/KKHLAND/saenggibu-inspect-mcp" target="_blank" rel="noopener noreferrer">GitHub 저장소</a>에서 내려받아 <code>bin/stdio.mjs</code>를 연결하세요(패키지 설치 불필요).</li>
+          <li><b>주의</b> — 학생 성명 등 개인 식별 정보는 빼고 서술형 문장만 입력해 주세요. 2026 기재요령에 따라 완성 문장 대필은 하지 않고 수정 방향만 안내합니다.</li>
+        </ul>
+      </details>
+
+      <div class="dlg-actions" style="margin-top:16px">
+        <a class="link-btn" style="margin-top:0" href="https://saenggibu-inspect-mcp.vercel.app" target="_blank" rel="noopener noreferrer"><span data-icon="link"></span>MCP 안내 · 체험 페이지 열기</a>
+        <span class="grow"></span>
+        <button class="btn-primary" value="close">닫기</button>
+      </div>
     </form>
   </dialog>
 
