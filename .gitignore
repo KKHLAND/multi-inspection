@@ -1,0 +1,6 @@
+node_modules/
+public/vendor/
+.vercel/
+.env
+*.pdf
+desktop.ini

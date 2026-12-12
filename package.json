@@ -1,0 +1,23 @@
+{
+  "name": "saenggibu-report-inspect",
+  "version": "1.0.0",
+  "description": "담임 교사용 학교생활기록부 다중 점검 도구 (2026 기재요령 규칙 점검 + Gemini AI 정밀 점검)",
+  "type": "module",
+  "main": "server.mjs",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs",
+    "build": "node scripts/copy-vendor.mjs",
+    "test:parse": "node test/parse-sample.mjs",
+    "test:inspect": "node test/inspect-batch.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@google/genai": "^2.30.0",
+    "pdfjs-dist": "^6.4.299"
+  }
+}
