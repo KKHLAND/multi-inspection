@@ -4,13 +4,18 @@
   "description": "담임 교사용 학교생활기록부 다중 점검 도구 (2026 기재요령 규칙 점검 + Gemini AI 정밀 점검)",
   "type": "module",
   "main": "server.mjs",
+  "bin": {
+    "saenggibu-inspect-mcp": "./mcp/stdio.mjs"
+  },
   "private": true,
   "scripts": {
     "start": "node server.mjs",
     "dev": "node --watch server.mjs",
+    "mcp": "node mcp/stdio.mjs",
     "build": "node scripts/copy-vendor.mjs",
     "test:parse": "node test/parse-sample.mjs",
-    "test:inspect": "node test/inspect-batch.mjs"
+    "test:inspect": "node test/inspect-batch.mjs",
+    "test:mcp": "node test/mcp.mjs"
   },
   "engines": {
     "node": ">=20"

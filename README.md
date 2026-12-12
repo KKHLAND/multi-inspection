@@ -54,16 +54,62 @@ npm start                # http://localhost:5178
 
 ```bash
 npm run test:inspect
+npm run test:mcp
 node test/parse-sample.mjs <생기부.pdf> 학생이름,학교명,담임이름
+```
+
+## MCP 서버 (2026 생기부 기재 금지 · 블라인드 원칙 점검)
+
+Claude Desktop, Cursor, Antigravity, Claude Code 등 MCP 지원 클라이언트에서 **2026학년도 고등학교 생기부 기재 금지 항목 · 대입 블라인드 원칙 · 영어 약자 기준 · NEIS 바이트**를 바로 점검할 수 있습니다. 외부 MCP 패키지 의존성과 API 키 없이 즉시 동작합니다.
+
+### 제공 도구 (Tools)
+- `inspect_saenggibu_text`: 생기부 문장/영역 종합 점검 (개인정보 자동 마스킹, 위반/주의/확인 분류, 수정 방향 제시 — 완성 문장 대필 금지)
+- `check_blind_violations`: 대입 블라인드 원칙 위반(교명·교훈·교표·교목·학교 유형·기숙사·지역명·지자체·지역 교육청·특정 대학/기관) 집중 점검
+- `check_english_abbreviations`: 영어 약자·과학/수학 단위 허용 여부, 상호명·브랜드명 금지, 전공자용 전문 약어 판별
+- `get_prohibited_rules`: 2026 기재 금지 항목·강화 작성 원칙(AI 문구·학생 초안·과제형 수행평가)·블라인드 사례표·우회 표현 팁 주제별/키워드별 조회
+- `check_neis_bytes`: 2026 NEIS 기준 영역별 바이트·글자 수 초과 여부 계산
+
+### 제공 리소스 · 프롬프트 (Resources & Prompts)
+- Resources: `saenggibu://rules/2026-guide`, `saenggibu://rules/blind-examples`, `saenggibu://rules/english-abbreviations`
+- Prompts: `inspect_saenggibu_deep`, `blind_check_review`
+
+### 연결 방법 1: 로컬 stdio (Claude Desktop · Cursor · Antigravity · Claude Code)
+
+```json
+{
+  "mcpServers": {
+    "saenggibu-inspect": {
+      "command": "node",
+      "args": ["/절대경로/multi-inspection/mcp/stdio.mjs"]
+    }
+  }
+}
+```
+
+### 연결 방법 2: 원격 Streamable HTTP (Vercel 배포 / 로컬 서버)
+
+Vercel 배포 후 `https://<배포-도메인>/api/mcp` (로컬 실행 시 `http://localhost:5178/api/mcp`)를 Streamable HTTP MCP 서버 URL로 등록합니다.
+
+```json
+{
+  "mcpServers": {
+    "saenggibu-inspect": {
+      "url": "https://<배포-도메인>/api/mcp"
+    }
+  }
+}
 ```
 
 ## 구조
 
 ```text
 server.mjs               로컬 정적 파일 + /api/* 서버
+api/mcp.js               Vercel 서버리스 함수: /api/mcp (Streamable HTTP MCP 엔드포인트)
 api/[route].js           Vercel 서버리스 함수 진입점
-lib/api.mjs              Gemini AI 프록시 (/api/health, /api/test-key, /api/gemini-models, /api/inspect[스트리밍])
-lib/inspect-guide.mjs    AI 정밀 점검 기준 (2026 기재요령·현장점검·학교 표현 규정·2차 연수)
+mcp/stdio.mjs            로컬 stdio MCP 서버 진입점 (Claude Desktop·Cursor·Antigravity용)
+lib/mcp-server.mjs       MCP 서버 코어 (JSON-RPC 2.0, 5개 도구·3개 리소스·2개 프롬프트)
+lib/api.mjs              Gemini AI 프록시 (/api/health, /api/test-key, /api/gemini-models, /api/inspect[스트리밍], /api/mcp)
+lib/inspect-guide.mjs    AI 정밀 점검 기준 (2026 기재요령·현장점검·대입 블라인드·학교 표현 규정·2차 연수)
 public/index.html        다중 점검 화면 구조
 public/app.css           디자인 (원본 라이트/다크 토큰, 반응형, 인쇄용)
 public/app.js            다중 업로드·순차 AI 큐·학급 요약·전체 지적·학생별 점검·통합 엑셀/인쇄
@@ -73,5 +119,5 @@ public/inspect-rules.js  2026 기재요령 규칙 점검 엔진 (브라우저/No
 public/ocr.js            스캔 PDF 브라우저 내 OCR (tesseract.js)
 public/formats.js        추출 데이터 ↔ MD·JSON·엑셀 변환 (브라우저/Node 공용)
 scripts/copy-vendor.mjs  Vercel 배포용 pdf.js 복사 스크립트
-test/                    파서 개인정보 점검 & 다중 점검 단위 테스트
+test/                    파서 개인정보 점검 · 다중 점검 · MCP(stdio/HTTP) 통합 테스트
 ```
