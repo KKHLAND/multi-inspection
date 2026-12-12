@@ -1691,6 +1691,13 @@ async function init() {
     if (b.dataset.tab === "data") renderData();
   };
   $("#privacyBtn").onclick = () => $("#privacyDlg").showModal();
+  $("#mcpBtn").onclick = () => $("#mcpDlg").showModal();
+  const copyMcp = async (text, okMsg) => {
+    try { await navigator.clipboard.writeText(text); toast(okMsg); }
+    catch { toast("복사에 실패했습니다. 직접 선택해 복사해 주세요.", true); }
+  };
+  $("#mcpCopyUrl").onclick = () => copyMcp($("#mcpEndpointUrl").textContent.trim(), "MCP 연결 주소를 복사했습니다.");
+  $("#mcpCopyJson").onclick = () => copyMcp($("#mcpJsonSnippet").textContent.trim(), "MCP JSON 설정을 복사했습니다.");
   window.addEventListener("beforeunload", (e) => {
     if (S.batch.running || S.students.some((st) => st.inspect.ai.length || studentItems(st).some((x) => x.done))) {
       e.preventDefault();
