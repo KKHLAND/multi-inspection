@@ -111,7 +111,7 @@ main { max-width: 1360px; margin: 0 auto; padding: 28px 20px 80px; }
 .num-guide { display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px; margin-bottom: 18px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--ok) 35%, var(--line)); background: color-mix(in srgb, var(--ok-soft) 65%, var(--surface)); box-shadow: var(--shadow-sm); }
 .num-guide-ico { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 12px; background: var(--surface); color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 25%, var(--line)); }
 .num-guide-ico svg.i { width: 20px; height: 20px; }
-.num-guide b { display: block; font-size: 14.5px; color: var(--text); margin-bottom: 3px; }
+.num-guide > div > b { display: block; font-size: 14.5px; color: var(--text); margin-bottom: 3px; }
 .num-guide p { margin: 0; font-size: 13.3px; color: var(--text-2); line-height: 1.55; }
 .num-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .num-examples span { font-size: 12px; font-weight: 700; color: var(--ok); margin-right: 2px; }
