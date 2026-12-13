@@ -2,8 +2,8 @@ import * as pdfjsLib from "/vendor/pdf.min.mjs";
 import { parseSaenggibu, inspectText } from "/parser.js";
 import { runRules, inspectEntries, parseCustomTerms, DEFAULT_TERMS, LEVELS, INSPECT_AREAS } from "/inspect-rules.js";
 import { makeOcr } from "/ocr.js";
-import { recordCount, recordToJSON, jsonToRecord, recordToMarkdown, markdownToRecord, recordToWorkbook, workbookToRecord } from "/formats.js";
-import { resolveStudentId, compareStudentLabels, cleanManualNumber } from "/student-id.js";
+import { recordCount, recordToJSON, jsonToRecord, recordToMarkdown, markdownToRecord, recordToWorkbook, workbookToEntries, mergeRecords } from "/formats.js";
+import { resolveStudentId, allocateStudentLabel, toSafeFileId, compareStudentLabels, cleanManualNumber } from "/student-id.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdf.worker.min.mjs";
 
@@ -55,7 +55,7 @@ function decodeText(buf) {
 }
 
 // ---------------- 상수 ----------------
-const SOURCE_LABEL = { pdf: "PDF", json: "JSON", md: "MD", xlsx: "엑셀", csv: "CSV", text: "텍스트" };
+const SOURCE_LABEL = { pdf: "PDF", json: "JSON", md: "MD", xlsx: "엑셀", csv: "CSV", "neis-xlsx": "나이스 엑셀", "neis-csv": "나이스 CSV", text: "텍스트" };
 const I_AREA_LABEL = { 출결상황: "출결", 자율활동: "자율", 동아리활동: "동아리", 진로활동: "진로", 세부능력및특기사항: "세특", 독서활동상황: "독서", 행동특성및종합의견: "행특", 기타: "기타" };
 const LEVEL_CLS = { 위반: "bad", 주의: "warn", 확인: "info" };
 
@@ -379,7 +379,7 @@ function initUpload() {
   });
 }
 
-async function parseSingleFile(file, ocrBundle, onOcrProgress) {
+async function parseUploadedFile(file, ocrBundle, onOcrProgress) {
   const kind = fileKind(file);
   if (!kind) throw new Error("지원하지 않는 형식입니다(PDF, 엑셀, CSV, MD, JSON만 지원).");
   if (file.size > 30 * 1024 * 1024) throw new Error("30MB 이하 파일만 올릴 수 있습니다.");
@@ -394,17 +394,24 @@ async function parseSingleFile(file, ocrBundle, onOcrProgress) {
     if (!recordCount(record) && !record.rawText?.trim()) {
       throw new Error("생기부 형식을 인식하지 못했습니다. NEIS 출력 PDF인지 확인하세요.");
     }
-  } else if (kind === "json") {
+    return { mode: "single", record };
+  }
+  if (kind === "json") {
     record = jsonToRecord(decodeText(buf), "json");
   } else if (kind === "md") {
     record = markdownToRecord(decodeText(buf), "md");
   } else {
     const XLSX = await loadXLSX();
     const wb = kind === "csv" ? XLSX.read(decodeText(buf), { type: "string" }) : XLSX.read(buf, { type: "array" });
-    record = workbookToRecord(XLSX, wb, kind);
+    const parsed = workbookToEntries(XLSX, wb, kind);
+    if (parsed.mode === "neis") {
+      if (!parsed.students.length) throw new Error("나이스 엑셀에서 점검할 기록 내용이 비어 있습니다.");
+      return parsed;
+    }
+    record = parsed.record;
   }
   if (!recordCount(record) && !record.rawText?.trim()) throw new Error("파일에서 읽을 내용이 없습니다.");
-  return record;
+  return { mode: "single", record };
 }
 
 let uploading = false;
@@ -423,17 +430,25 @@ async function handleFiles(fileList, { append = false } = {}) {
   }
 
   const existingLabels = new Set(append ? S.students.map((s) => s.label) : []);
+  const neisByLabel = new Map();
+  if (append) {
+    for (const st of S.students) {
+      if (String(st.record?.meta?.source || "").startsWith("neis-") && !st.noNumber) {
+        neisByLabel.set(st.label, st);
+      }
+    }
+  }
   const added = [];
+  const mergedStudents = new Set();
   const failed = [];
   let sanitized = 0, noNumber = 0, duplicate = 0;
+  let neisFiles = 0, neisStudents = 0, neisMerged = 0, neisSkippedEmpty = 0;
 
   const ocrBundle = pdfOcr();
   try {
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
-      // 파일명에서 안전한 숫자 식별자만 추출하고, 원본 파일명 문자열은 즉시 폐기한다
-      const metaId = resolveStudentId(file.name, existingLabels);
-      const msg = `브라우저에서 영역 추출 및 규칙 점검 중… (${i + 1}/${files.length}명 · ${metaId.label})`;
+      const msg = `브라우저에서 영역 추출 및 규칙 점검 중… (${i + 1}/${files.length}개 파일)`;
       if (showLandingProgress) {
         stEl.textContent = msg;
         barFill.style.width = `${Math.round(((i + 0.5) / files.length) * 100)}%`;
@@ -441,31 +456,75 @@ async function handleFiles(fileList, { append = false } = {}) {
         toast(msg);
       }
       try {
-        const record = await parseSingleFile(file, ocrBundle, (p) => {
-          const ocrMsg = `${metaId.label} 스캔 PDF 글자 인식 중… ${p.page}/${p.pages}쪽`;
+        const parsed = await parseUploadedFile(file, ocrBundle, (p) => {
+          const ocrMsg = `파일 ${i + 1}/${files.length} 스캔 PDF 글자 인식 중… ${p.page}/${p.pages}쪽`;
           if (showLandingProgress) stEl.textContent = ocrMsg;
         });
-        const student = {
-          id: uid(),
-          label: metaId.label,
-          safeFileId: metaId.safeFileId,
-          sanitized: metaId.sanitized,
-          noNumber: metaId.noNumber,
-          duplicate: metaId.duplicate,
-          selected: true,
-          record,
-          inspectText: inspectText(record),
-          edit: { fmt: "md", draft: null },
-          inspect: newInspect(),
-        };
-        runRuleCheck(student);
-        added.push(student);
-        if (metaId.sanitized) sanitized++;
-        if (metaId.noNumber) noNumber++;
-        if (metaId.duplicate) duplicate++;
+
+        if (parsed.mode === "neis") {
+          neisFiles++;
+          neisSkippedEmpty += parsed.skippedEmpty || 0;
+          for (const entry of parsed.students) {
+            // 같은 번호의 나이스 엑셀 기록이 이미 있으면 한 학생으로 통합(번호 미지정 행은 절대 통합하지 않음)
+            if (!entry.noNumber && entry.rawLabel && neisByLabel.has(entry.rawLabel)) {
+              const target = neisByLabel.get(entry.rawLabel);
+              mergeRecords(target.record, entry.record);
+              target.inspectText = inspectText(target.record);
+              target.edit = { fmt: target.edit.fmt || "md", draft: null };
+              if (target.inspect.state === "done") target.inspect.state = "idle";
+              runRuleCheck(target);
+              mergedStudents.add(target.id);
+              neisMerged++;
+              continue;
+            }
+            const metaId = allocateStudentLabel(entry.rawLabel, existingLabels);
+            const student = {
+              id: uid(),
+              label: metaId.label,
+              safeFileId: metaId.safeFileId,
+              sanitized: false,
+              noNumber: metaId.noNumber,
+              duplicate: metaId.duplicate,
+              selected: true,
+              record: entry.record,
+              inspectText: inspectText(entry.record),
+              edit: { fmt: "md", draft: null },
+              inspect: newInspect(),
+            };
+            runRuleCheck(student);
+            added.push(student);
+            neisStudents++;
+            if (!metaId.noNumber && !metaId.duplicate) neisByLabel.set(metaId.label, student);
+            if (metaId.noNumber) noNumber++;
+            if (metaId.duplicate) duplicate++;
+          }
+        } else {
+          // 파일명에서 안전한 숫자 식별자만 추출하고, 원본 파일명 문자열은 즉시 폐기한다
+          const metaId = resolveStudentId(file.name, existingLabels);
+          const student = {
+            id: uid(),
+            label: metaId.label,
+            safeFileId: metaId.safeFileId,
+            sanitized: metaId.sanitized,
+            noNumber: metaId.noNumber,
+            duplicate: metaId.duplicate,
+            selected: true,
+            record: parsed.record,
+            inspectText: inspectText(parsed.record),
+            edit: { fmt: "md", draft: null },
+            inspect: newInspect(),
+          };
+          runRuleCheck(student);
+          added.push(student);
+          if (metaId.sanitized) sanitized++;
+          if (metaId.noNumber) noNumber++;
+          if (metaId.duplicate) duplicate++;
+        }
       } catch (e) {
-        failed.push({ label: metaId.label, reason: e.message || "파일을 읽지 못했습니다." });
-        // 실패한 라벨은 집합에서 제거하지 않고 겹침 방지만 유지
+        const safeErrLabel = fileKind(file) === "xlsx" || fileKind(file) === "csv"
+          ? `엑셀 파일 #${i + 1}`
+          : resolveStudentId(file.name, new Set()).label;
+        failed.push({ label: safeErrLabel, reason: e.message || "파일을 읽지 못했습니다." });
       }
       if (showLandingProgress) barFill.style.width = `${Math.round(((i + 1) / files.length) * 100)}%`;
     }
@@ -474,7 +533,7 @@ async function handleFiles(fileList, { append = false } = {}) {
     uploading = false;
   }
 
-  if (!added.length) {
+  if (!added.length && !neisMerged) {
     const errText = failed.length ? `${failed[0].label}: ${failed[0].reason}` : "읽을 수 있는 파일이 없습니다.";
     if (showLandingProgress) {
       stEl.textContent = errText;
@@ -491,8 +550,8 @@ async function handleFiles(fileList, { append = false } = {}) {
   if (!S.currentId || !S.students.some((s) => s.id === S.currentId)) {
     S.currentId = S.students[0].id;
   }
-  S.uploadNotice = (sanitized || noNumber || duplicate || failed.length)
-    ? { sanitized, noNumber, duplicate, failed }
+  S.uploadNotice = (sanitized || noNumber || duplicate || neisFiles || failed.length)
+    ? { sanitized, noNumber, duplicate, neisFiles, neisStudents, neisMerged, neisSkippedEmpty, failed }
     : (append ? S.uploadNotice : null);
 
   $("#landing").hidden = true;
@@ -502,8 +561,13 @@ async function handleFiles(fileList, { append = false } = {}) {
   // 1명만 올렸으면 바로 학생별 점검으로, 여러 명이면 학급 요약으로 이동
   if (!append) setTab(S.students.length === 1 ? "student" : "summary");
   renderAll();
-  const totalRule = added.reduce((n, s) => n + s.inspect.rule.length, 0);
-  toast(`${added.length}명의 생기부를 읽고 규칙 점검을 마쳤습니다 (지적 ${totalRule}건${failed.length ? ` · 실패 ${failed.length}건` : ""}).`);
+  const touched = [...added, ...S.students.filter((s) => mergedStudents.has(s.id) && !added.includes(s))];
+  const totalRule = touched.reduce((n, s) => n + s.inspect.rule.length, 0);
+  if (!added.length && neisMerged) {
+    toast(`기존 ${mergedStudents.size}명의 기록에 나이스 엑셀 자료를 통합하고 규칙 점검을 갱신했습니다 (지적 ${totalRule}건).`);
+  } else {
+    toast(`${added.length}명의 생기부를 읽고 규칙 점검을 마쳤습니다${neisMerged ? ` · 기존 ${neisMerged}건 통합` : ""} (지적 ${totalRule}건${failed.length ? ` · 실패 ${failed.length}건` : ""}).`);
+  }
   window.scrollTo({ top: 0 });
 }
 
@@ -852,7 +916,7 @@ function editStudentNumber(student) {
     finalLabel = `${cleaned} (${seq})`;
   }
   student.label = finalLabel;
-  student.safeFileId = finalLabel.replace(/[^\d가-힣-]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") || "student";
+  student.safeFileId = toSafeFileId(finalLabel);
   student.noNumber = false;
   sortStudents();
   renderAll();
@@ -886,8 +950,10 @@ function renderSummary() {
     const n = S.uploadNotice;
     if (!n) return "";
     const msgs = [];
+    if (n.neisFiles) msgs.push(`나이스 엑셀 ${n.neisFiles}개에서 성명·학생개인번호 등 개인정보 열을 자동 제외하고 학생 번호별로 ${n.neisStudents}명${n.neisMerged ? `(+기존 ${n.neisMerged}건 통합)` : ""}을 불러왔습니다.`);
+    if (n.neisSkippedEmpty) msgs.push(`기록 내용이 비어 있는 ${n.neisSkippedEmpty}행은 건너뛰었습니다.`);
     if (n.sanitized) msgs.push(`파일명에 문자가 포함된 ${n.sanitized}건은 개인정보 보호를 위해 숫자만 남기거나 익명 번호로 자동 가림 처리했습니다.`);
-    if (n.noNumber) msgs.push(`숫자가 없는 파일 ${n.noNumber}건은 ‘미지정’으로 표시했습니다. 번호 옆 연필 아이콘으로 학생 번호를 지정할 수 있습니다.`);
+    if (n.noNumber) msgs.push(`번호가 없는 자료 ${n.noNumber}건은 ‘미지정’으로 표시했습니다. 번호 옆 연필 아이콘으로 학생 번호를 지정할 수 있습니다.`);
     if (n.duplicate) msgs.push(`중복된 번호 ${n.duplicate}건에는 (2) 등을 붙여 구분했습니다.`);
     if (n.failed?.length) msgs.push(`읽기 실패 ${n.failed.length}건: ${n.failed.map((x) => `${x.label}(${x.reason})`).join(", ")}`);
     return msgs.length ? `<div class="warnbox">${icon("shield")}<span>${msgs.map(esc).join(" ")}</span><button class="btn-ghost xs" id="closeNotice" type="button">닫기</button></div>` : "";
@@ -984,10 +1050,18 @@ function renderSummary() {
                 : I.state === "error"
                   ? `<span class="badge bad" title="${esc(I.error)}">실패</span><div class="ov-cell" style="margin-top:4px;color:var(--bad)">${esc(I.error.slice(0, 70))}</div>`
                   : `<span class="badge">규칙만 완료</span>`;
+            const r = st.record;
+            const areaCounts = [
+              r.seteuk.length ? `세특 ${r.seteuk.length}` : "",
+              r.creative.filter((x) => x.text).length ? `창체 ${r.creative.filter((x) => x.text).length}` : "",
+              r.behavior.length ? `행특 ${r.behavior.length}` : "",
+              r.reading?.length ? `독서 ${r.reading.length}` : "",
+              r.attendance?.length ? `출결 ${r.attendance.length}` : "",
+            ].filter(Boolean);
             const metaParts = [
-              st.record.meta.pages ? `${st.record.meta.pages}쪽` : SOURCE_LABEL[st.record.meta.source] || "",
-              `세특 ${st.record.seteuk.length}`,
-              st.record.meta.masked ? `마스킹 ${st.record.meta.masked}` : "",
+              r.meta.pages ? `${r.meta.pages}쪽` : SOURCE_LABEL[r.meta.source] || "",
+              r.meta.pages ? `세특 ${r.seteuk.length}` : (areaCounts.slice(0, 2).join(" · ") || "텍스트"),
+              r.meta.masked ? `마스킹 ${r.meta.masked}` : "",
             ].filter(Boolean).join(" · ");
             return `<tr class="${st.id === S.currentId ? "is-cur" : ""}" data-sid="${st.id}">
               <td><input type="checkbox" data-act="sel" ${st.selected ? "checked" : ""} aria-label="${esc(st.label)} 선택" /></td>
@@ -1382,6 +1456,13 @@ function renderData() {
 
   const structured = recordCount(r) > 0;
   const fromPdf = r.meta.source === "pdf";
+  const fromNeis = String(r.meta.source || "").startsWith("neis-");
+  const openSec = r.creative.some((c) => c.text) ? "creative"
+    : r.seteuk.length ? "seteuk"
+    : r.behavior.length ? "behavior"
+    : (r.attendance || []).length ? "attendance"
+    : (r.reading || []).length ? "reading"
+    : "creative";
   const fmt = st.edit.fmt || "md";
   const draft = st.edit.draft ?? EDIT_FMT[fmt].make(r);
 
@@ -1391,13 +1472,13 @@ function renderData() {
     ${structured ? `
     <div class="stat-row">${stats.map(([k, v, u]) => `<div class="stat"><small>${k}</small><b>${v}<em>${u}</em></b></div>`).join("")}</div>
     <div class="card sec">
-      <div class="sec-head"><h3>${esc(st.label)} · ${fromPdf ? "추출된" : "불러온"} 점검 영역</h3><span class="sub">${fromPdf ? "성명·학교·반·번호 등 개인정보는 읽지 않았습니다" : `${esc(SOURCE_LABEL[r.meta.source] || "")} 파일에서 불러왔습니다`}${r.meta.masked ? ` · 개인정보 의심 패턴 ${r.meta.masked}건 마스킹` : ""}</span></div>
-      ${acc("창의적 체험활동 — 자율 · 동아리 · 진로", r.creative.filter((c) => c.text).length, creativeHtml, true)}
+      <div class="sec-head"><h3>${esc(st.label)} · ${fromPdf ? "추출된" : "불러온"} 점검 영역</h3><span class="sub">${fromPdf ? "성명·학교·반·번호 등 개인정보는 읽지 않았습니다" : fromNeis ? "나이스 엑셀에서 성명·학생개인번호 등 개인정보 열을 제외하고 번호·기록만 불러왔습니다" : `${esc(SOURCE_LABEL[r.meta.source] || "")} 파일에서 불러왔습니다`}${r.meta.masked ? ` · 개인정보 의심 패턴 ${r.meta.masked}건 마스킹` : ""}</span></div>
+      ${acc("창의적 체험활동 — 자율 · 동아리 · 진로", r.creative.filter((c) => c.text).length, creativeHtml, openSec === "creative")}
       ${acc("교과 성적 <small class='muted'>세특 누락 확인용 · AI 미전송</small>", r.grades.length, `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>학년-학기</th><th>구분</th><th>교과</th><th>과목</th><th>학점</th><th>원점수/평균(표준편차)</th><th>성취도(수강자)</th><th>등급/분포</th></tr></thead><tbody>${gradeRows}</tbody></table></div>`)}
-      ${acc("세부능력 및 특기사항", r.seteuk.length, seteukHtml)}
-      ${acc("행동특성 및 종합의견", r.behavior.length, behHtml)}
-      ${acc("출결상황 특기사항 <small class='muted'>점검 전용</small>", (r.attendance || []).length, gradeEntries(r.attendance || [], "출결 특기사항"))}
-      ${acc("독서활동상황 <small class='muted'>점검 전용</small>", (r.reading || []).length, gradeEntries(r.reading || [], "독서활동상황"))}
+      ${acc("세부능력 및 특기사항", r.seteuk.length, seteukHtml, openSec === "seteuk")}
+      ${acc("행동특성 및 종합의견", r.behavior.length, behHtml, openSec === "behavior")}
+      ${acc("출결상황 특기사항 <small class='muted'>점검 전용</small>", (r.attendance || []).length, gradeEntries(r.attendance || [], "출결 특기사항"), openSec === "attendance")}
+      ${acc("독서활동상황 <small class='muted'>점검 전용</small>", (r.reading || []).length, gradeEntries(r.reading || [], "독서활동상황"), openSec === "reading")}
     </div>
     <div class="card sec edit-card">
       <div class="sec-head"><h3>파일로 저장 · 편집 (${esc(st.label)})</h3><span class="sub">추출 데이터를 MD·JSON으로 고치고 저장합니다. 저장한 파일은 다음에 다시 올릴 수 있습니다.</span></div>

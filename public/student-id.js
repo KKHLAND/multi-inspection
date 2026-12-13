@@ -99,6 +99,97 @@ export function resolveStudentId(filename, existingLabels = new Set()) {
   };
 }
 
+// 파일명·엑셀 시트명용 안전한 식별자 (숫자·하이픈·한글 '번'만)
+export function toSafeFileId(label) {
+  return String(label || "").replace(/[^\d가-힣-]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") || "student";
+}
+
+// 안전한 숫자 라벨(또는 빈 값)에 중복 방지·익명 번호를 부여한다
+export function allocateStudentLabel(rawLabel, existingLabels = new Set(), { sanitized = false } = {}) {
+  const cleaned = cleanManualNumber(rawLabel);
+  let label = cleaned;
+  let noNumber = false;
+  if (!label) {
+    noNumber = true;
+    let idx = 1;
+    while (existingLabels.has(`미지정 #${idx}`)) idx++;
+    label = `미지정 #${idx}`;
+  }
+  let duplicate = false;
+  let finalLabel = label;
+  if (existingLabels.has(finalLabel)) {
+    duplicate = true;
+    let seq = 2;
+    while (existingLabels.has(`${label} (${seq})`)) seq++;
+    finalLabel = `${label} (${seq})`;
+  }
+  existingLabels.add(finalLabel);
+  return {
+    label: finalLabel,
+    safeFileId: toSafeFileId(finalLabel),
+    sanitized,
+    noNumber,
+    duplicate,
+  };
+}
+
+// 나이스(NEIS) 엑셀 행의 학년·반/번호·반·번호·학번에서 이름 등 문자를 제외한 안전한 숫자 식별자를 만든다.
+// ※ 학생개인번호·성명은 전달받지도, 사용하지도 않는다.
+export function formatNeisStudentNumber({ grade, classNum, classNo, studentNo, studentId } = {}) {
+  const gMatch = String(grade ?? "").trim().match(/^([1-6])(?:\s*학년)?$/);
+  const g = gMatch ? gMatch[1] : "";
+
+  const cnRaw = String(classNum ?? "").trim();
+  if (cnRaw) {
+    let m;
+    // 엑셀이 "1/6"을 날짜("2026-01-06", "1/6/26", "1월 6일")로 자동 변환한 경우 복원
+    if ((m = cnRaw.match(/^20\d{2}[-/.](\d{1,2})[-/.](\d{1,2})$/))) {
+      const c = String(Number(m[1])), n = String(Number(m[2]));
+      return g ? `${g}-${c}-${n}` : `${c}-${n}`;
+    }
+    if ((m = cnRaw.match(/^(\d{1,2})\/(\d{1,2})\/\d{2,4}$/))) {
+      const c = String(Number(m[1])), n = String(Number(m[2]));
+      return g ? `${g}-${c}-${n}` : `${c}-${n}`;
+    }
+    if ((m = cnRaw.match(/^(\d{1,2})\s*월\s*(\d{1,2})\s*일$/))) {
+      const c = String(Number(m[1])), n = String(Number(m[2]));
+      return g ? `${g}-${c}-${n}` : `${c}-${n}`;
+    }
+    // 3부분: 학년/반/번호 (예: "2/1/6", "2-1-6", "2학년 1반 6번")
+    if ((m = cnRaw.match(/(?:^|[^\d])([1-6])\s*(?:학년\s*|[/\-_.])\s*(\d{1,2})\s*(?:반\s*|[/\-_.])\s*(\d{1,2})\s*번?(?!\d)/))) {
+      return `${Number(m[1])}-${Number(m[2])}-${Number(m[3])}`;
+    }
+    // 2부분: 반/번호 (예: "1/6", "01/06", "1-6", "1반 6번")
+    if ((m = cnRaw.match(/(?:^|[^\d])(\d{1,2})\s*(?:반\s*|[/\-_.])\s*(\d{1,2})\s*번?(?!\d)/))) {
+      const c = String(Number(m[1])), n = String(Number(m[2]));
+      return g ? `${g}-${c}-${n}` : `${c}-${n}`;
+    }
+    // 단일 숫자 (예: "20106" 또는 "6")
+    if ((m = cnRaw.match(/^\d{1,6}(?=\s*번?$)/))) {
+      return formatNumberLabel(m[0]);
+    }
+  }
+
+  const cMatch = String(classNo ?? "").trim().match(/^(\d{1,2})(?:\s*반)?$/);
+  const nMatch = String(studentNo ?? "").trim().match(/^(\d{1,6})(?:\s*번)?$/);
+  if (cMatch && nMatch && nMatch[1].length <= 2) {
+    const c = String(Number(cMatch[1])), n = String(Number(nMatch[1]));
+    return g ? `${g}-${c}-${n}` : `${c}-${n}`;
+  }
+  if (nMatch) return formatNumberLabel(nMatch[1]);
+
+  // 학번 (학생개인번호 10자리와 구분하기 위해 최대 8자리 이하 숫자·하이픈만 허용)
+  const sidRaw = String(studentId ?? "").trim();
+  if (sidRaw) {
+    const hm = sidRaw.match(/^(\d{1,2}(?:[-/]\d{1,2}){1,2})$/);
+    if (hm) return hm[1].replace(/\//g, "-").split("-").map((x) => String(Number(x))).join("-");
+    const dm = sidRaw.match(/^(\d{1,8})$/);
+    if (dm) return formatNumberLabel(dm[1]);
+  }
+
+  return "";
+}
+
 // 사용자가 UI에서 학생 번호를 수정할 때 검증 (숫자·하이픈·'번'만 허용하여 이름 입력 방지)
 export function cleanManualNumber(input) {
   const raw = String(input || "").trim();

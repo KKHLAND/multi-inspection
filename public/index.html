@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>생기부 다중 점검 Lab</title>
-  <meta name="description" content="담임 교사가 여러 명의 학교생활기록부 PDF를 번호별 파일명으로 한 번에 올려 2026 기재요령 규칙 점검과 Gemini AI 정밀 점검을 진행하는 도구" />
+  <meta name="description" content="교사가 여러 명의 학교생활기록부 PDF 또는 나이스(NEIS) 업로드 엑셀을 한 번에 올려 개인정보를 제외한 번호별로 2026 기재요령 규칙 점검과 Gemini AI 정밀 점검을 진행하는 도구" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f766e'/%3E%3Cpath d='M10 16l4 4 8-8' stroke='white' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <link rel="stylesheet" href="/app.css" />
@@ -30,17 +30,17 @@
       <div class="hero">
         <p class="eyebrow">2026 기재요령 · 담임 교사용 다중 점검</p>
         <h1>우리 반 생기부를 한 번에<br /><span class="grad">규칙 점검</span>부터 <span class="grad">AI 정밀 점검</span>까지</h1>
-        <p class="lead">여러 명의 학교생활기록부 PDF를 한꺼번에 올리면 학생 번호별로 2026 기재요령 금지어·표현 규정·맞춤법·오타·어법을 점검하고, 학급 요약표와 학생별 결과·통합 엑셀로 정리해 드립니다.</p>
+        <p class="lead">여러 명의 학교생활기록부 PDF 또는 <b>나이스(NEIS) 일괄 업로드 엑셀</b>을 한꺼번에 올리면 개인정보를 제외한 학생 번호별로 2026 기재요령 금지어·표현 규정·맞춤법·오타·어법을 점검하고, 학급 요약표와 학생별 결과·통합 엑셀로 정리해 드립니다.</p>
       </div>
 
-      <div class="num-guide" role="note" aria-label="파일명 숫자 지정 안내">
+      <div class="num-guide" role="note" aria-label="파일명 및 나이스 엑셀 안내">
         <span class="num-guide-ico" data-icon="shield"></span>
         <div>
-          <b>업로드 전, 파일명은 반드시 학생 번호(숫자)로 지정해 주세요</b>
-          <p>개인정보 보호를 위해 학생 이름 없이 번호로 파일명을 정하면 번호순으로 자동 정리·점검됩니다. 파일명에 문자가 섞여 있으면 숫자만 남기거나 익명 번호로 자동 가림 처리합니다.</p>
+          <b>PDF는 파일명을 학생 번호(숫자)로, 나이스 엑셀은 그대로 올려 주세요</b>
+          <p>PDF 파일은 이름 없이 번호로 파일명을 정하면 번호순으로 정리됩니다. <b>나이스 업로드 양식 엑셀(과목별·개인별 세특, 창체, 행특, 독서, 출결)</b>을 올리면 <b>성명·학생개인번호·학적변동구분 열은 자동으로 제외</b>하고 <code>학년-반-번호</code>와 점검 내용만 추출합니다.</p>
           <div class="num-examples" aria-label="권장 파일명 예시">
             <span>권장 예시</span>
-            <code>1.pdf</code><code>2.pdf</code><code>15.pdf</code><code>20301.pdf</code><code>2-3-01.pdf</code>
+            <code>1.pdf</code><code>15.pdf</code><code>20301.pdf</code><code>2-3-01.pdf</code><code>과목별세특_나이스양식.xlsx</code>
           </div>
         </div>
       </div>
@@ -48,22 +48,22 @@
       <label class="dropzone" id="dropzone" tabindex="0">
         <input type="file" id="fileInput" multiple accept=".pdf,application/pdf,.xlsx,.xlsm,.xls,.csv,.md,.markdown,.txt,.json,application/json" hidden />
         <span class="dz-icon" data-icon="upload"></span>
-        <span class="dz-title">여러 명의 생기부 파일을 끌어다 놓거나 클릭해 선택하세요</span>
-        <span class="dz-sub">NEIS 출력 학교생활기록부·개인별 대입전형자료 PDF 다중 선택 지원 (엑셀·MD·JSON 가능) · 파일은 이 브라우저 밖으로 나가지 않습니다</span>
-        <span class="dz-formats" aria-label="지원 형식"><span>PDF 다중 업로드</span><span>XLSX · CSV</span><span>MD</span><span>JSON</span></span>
+        <span class="dz-title">생기부 PDF나 나이스 업로드 엑셀을 끌어다 놓거나 클릭해 선택하세요</span>
+        <span class="dz-sub">NEIS 출력 PDF 다중 선택 · 나이스 업로드 형식 엑셀(.xlsx/.xls/.csv) 일괄 점검 지원 · 파일은 이 브라우저 밖으로 나가지 않습니다</span>
+        <span class="dz-formats" aria-label="지원 형식"><span>PDF 다중 업로드</span><span>나이스 엑셀(.xlsx)</span><span>CSV</span><span>MD · JSON</span></span>
         <span class="dz-status" id="dzStatus" hidden></span>
         <div class="dz-bar" id="dzBar" hidden><div></div></div>
       </label>
 
       <ol class="flow">
-        <li><span>1</span><b>번호 파일명</b><em>학생 번호로 이름 지정 (1.pdf, 2.pdf…)</em></li>
-        <li><span>2</span><b>다중 업로드</b><em>브라우저에서 필요한 영역만 추출</em></li>
+        <li><span>1</span><b>파일 준비</b><em>번호 파일명 PDF 또는 나이스 업로드 엑셀</em></li>
+        <li><span>2</span><b>일괄 업로드</b><em>브라우저에서 개인정보 제외 후 번호별 추출</em></li>
         <li><span>3</span><b>규칙 · AI 점검</b><em>즉시 규칙 점검 + 순차 AI 정밀 점검</em></li>
         <li><span>4</span><b>결과 작성</b><em>학급 요약 · 학생별 확인 · 통합 엑셀</em></li>
       </ol>
 
       <ul class="assure">
-        <li><span data-icon="lock"></span><div><b>성명·주민번호·주소·학교·반·번호는 읽지 않습니다</b><p>인적·학적사항, 수상, 봉사 영역과 페이지 머리말·꼬리말은 파싱 단계에서 버립니다. 출결 특기사항·독서는 점검 항목 확인에만 씁니다.</p></div></li>
+        <li><span data-icon="lock"></span><div><b>성명·학생개인번호·주민번호·주소·학교는 읽지 않습니다</b><p>PDF의 인적·학적·수상·봉사 영역과 머리말·꼬리말, 나이스 엑셀의 성명·학생개인번호·학적변동구분 열은 파싱 단계에서 버립니다.</p></div></li>
         <li><span data-icon="eye"></span><div><b>AI로 보내기 전 직접 확인 · 완성 문장 대필 금지</b><p>전송될 텍스트를 학생별로 미리 보고 수정할 수 있습니다. 수정은 방향과 용어·오탈자 교정만 제시합니다.</p></div></li>
         <li><span data-icon="refresh"></span><div><b>서버에 저장하지 않습니다</b><p>파일 원본은 서버로 가지 않으며 결과는 탭 메모리에만 남습니다. 작업 후 통합 엑셀(.xlsx)이나 PDF로 저장하세요.</p></div></li>
       </ul>
@@ -133,7 +133,8 @@
       <h3><span data-icon="shield"></span>학교생활기록부 처리 · 개인정보 보호 안내</h3>
       <ul>
         <li><b>파일 원본은 서버로 전송되지 않습니다.</b> 여러 명의 PDF·엑셀·MD·JSON 모두 브라우저에서 직접 읽고 메모리에서만 처리합니다.</li>
-        <li><b>파일명은 숫자로만 표시합니다.</b> 학생 번호(예: <code>1.pdf</code>, <code>20301.pdf</code>)로 올리도록 안내하며, 파일명에 이름 등 문자가 포함되어 있어도 자동으로 제거해 화면·엑셀·AI 요청에 노출하지 않습니다.</li>
+        <li><b>파일명은 숫자로만 표시합니다.</b> PDF는 학생 번호(예: <code>1.pdf</code>, <code>20301.pdf</code>)로 올리도록 안내하며, 파일명에 이름 등 문자가 포함되어 있어도 자동으로 제거해 화면·엑셀·AI 요청에 노출하지 않습니다.</li>
+        <li><b>나이스(NEIS) 업로드 엑셀 개인정보 열 완전 제외.</b> 과목별·개인별 세특, 창체, 행특, 독서, 출결 나이스 업로드 엑셀을 올리면 <code>성명</code>·<code>학생개인번호</code>·<code>학적변동구분</code> 등 개인정보 열과 파일명은 읽지 않고, 숫자 번호(<code>학년-반-번호</code>)와 점검 본문만 분리합니다.</li>
         <li><b>점검에 필요한 영역만 추출합니다.</b> 자율·동아리·진로활동, 교과 성적(세특 누락 확인용), 세부능력 및 특기사항, 행동특성 및 종합의견, 출결상황 특기사항, 독서활동상황만 읽고, 인적·학적사항, 수상, 자격증, 학교폭력, 봉사 영역은 읽지 않습니다.</li>
         <li><b>머리말·꼬리말을 좌표로 버립니다.</b> 각 페이지 하단의 성명·반·번호·학교명·출력 정보는 텍스트를 읽기 전에 위치 기준으로 제외합니다.</li>
         <li><b>2중 마스킹.</b> 주민번호·전화번호·이메일·주소·학교명 패턴은 브라우저(<code>parser.js</code>)와 서버(<code>api.mjs</code>)에서 한 번씩 더 가립니다.</li>

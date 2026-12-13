@@ -638,7 +638,7 @@ export function recordToText(r) {
 
 // 생기부 점검용 텍스트 (서술형 영역 + 출결 특기사항 + 독서). 성적표 숫자는 점검에 필요 없어 뺀다.
 export function inspectText(r) {
-  const n = r.creative.length + r.seteuk.length + r.behavior.length;
+  const n = r.creative.length + r.seteuk.length + r.behavior.length + (r.attendance?.length || 0) + (r.reading?.length || 0);
   if (!n && r.rawText) return r.rawText;
   const out = [];
   if (r.attendance?.length) {
@@ -646,19 +646,29 @@ export function inspectText(r) {
     for (const a of r.attendance) out.push(`[${a.grade ? a.grade + "학년 " : ""}출결 특기사항] ${a.text}`);
     out.push("");
   }
-  out.push("## 창의적 체험활동상황");
-  for (const c of r.creative) {
-    if (!c.text && !c.hope) continue;
-    out.push(`[${c.grade}학년 ${c.area}]${c.hope ? ` (희망분야: ${c.hope})` : ""} ${c.text}`);
+  const creativeItems = r.creative.filter((c) => c.text || c.hope);
+  if (creativeItems.length) {
+    out.push("## 창의적 체험활동상황");
+    for (const c of creativeItems) {
+      out.push(`[${c.grade ? c.grade + "학년 " : ""}${c.area}]${c.hope ? ` (희망분야: ${c.hope})` : ""} ${c.text}`);
+    }
+    out.push("");
   }
-  out.push("\n## 세부능력 및 특기사항");
-  for (const s of r.seteuk) out.push(`[${s.grade}학년 ${s.subject}] ${s.text}`);
+  if (r.seteuk.length) {
+    out.push("## 세부능력 및 특기사항");
+    for (const s of r.seteuk) out.push(`[${s.grade ? s.grade + "학년 " : ""}${s.subject}] ${s.text}`);
+    out.push("");
+  }
   if (r.reading?.length) {
-    out.push("\n## 독서활동상황");
+    out.push("## 독서활동상황");
     for (const b of r.reading) out.push(`[${b.grade ? b.grade + "학년 " : ""}독서] ${b.text}`);
+    out.push("");
   }
-  out.push("\n## 행동특성 및 종합의견");
-  for (const b of r.behavior) out.push(`[${b.grade}학년 행동특성 및 종합의견] ${b.text}`);
-  if (r.extraText) out.push("\n## 기타 자료", r.extraText);
-  return out.join("\n");
+  if (r.behavior.length) {
+    out.push("## 행동특성 및 종합의견");
+    for (const b of r.behavior) out.push(`[${b.grade ? b.grade + "학년 " : ""}행동특성 및 종합의견] ${b.text}`);
+    out.push("");
+  }
+  if (r.extraText) out.push("## 기타 자료", r.extraText);
+  return out.join("\n").trim();
 }

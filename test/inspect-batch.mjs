@@ -1,8 +1,9 @@
-// 다중 생기부 점검 핵심 엔진 테스트 (파일명 숫자 처리·이름 차단·정렬·규칙 점검·독서 중복 격리·개인정보 마스킹)
+// 다중 생기부 점검 핵심 엔진 테스트 (파일명 숫자 처리·이름 차단·정렬·규칙 점검·독서 중복 격리·개인정보 마스킹·나이스 엑셀)
 import assert from "node:assert/strict";
-import { resolveStudentId, compareStudentLabels, cleanManualNumber } from "../public/student-id.js";
+import { resolveStudentId, allocateStudentLabel, formatNeisStudentNumber, compareStudentLabels, cleanManualNumber } from "../public/student-id.js";
 import { scrub, inspectText } from "../public/parser.js";
 import { runRules, parseCustomTerms } from "../public/inspect-rules.js";
+import { recordToWorkbook, workbookToEntries, mergeRecords, recordCount } from "../public/formats.js";
 
 // 1) 파일명 숫자 정규화 & 개인정보(이름) 제거 검증
 {
@@ -104,6 +105,165 @@ import { runRules, parseCustomTerms } from "../public/inspect-rules.js";
   assert.ok(t1.includes("## 출결상황 특기사항"));
   assert.ok(t1.includes("## 독서활동상황"));
   assert.ok(!t1.includes("2등급"));
+}
+
+// SheetJS 최소 어댑터 (Node 테스트용 — 브라우저에서는 SheetJS가 같은 인터페이스 제공)
+const MockXLSX = {
+  utils: {
+    book_new: () => ({ SheetNames: [], Sheets: {} }),
+    aoa_to_sheet: (rows) => ({ __rows: rows }),
+    book_append_sheet: (wb, ws, name) => { wb.SheetNames.push(name); wb.Sheets[name] = ws; },
+    sheet_to_json: (ws) => (ws.__rows || []).map((r) => r.map((v) => (v == null ? "" : String(v)))),
+  },
+};
+
+// 4) 나이스(NEIS) 학생 번호 정규화 & 이름 차단 검증
+{
+  assert.equal(formatNeisStudentNumber({ grade: "2", classNum: "1/6" }), "2-1-6");
+  assert.equal(formatNeisStudentNumber({ grade: "2", classNum: "01/06" }), "2-1-6");
+  assert.equal(formatNeisStudentNumber({ grade: "", classNum: "1/6" }), "1-6");
+  assert.equal(formatNeisStudentNumber({ grade: "2", classNum: "2/1/6" }), "2-1-6");
+  // 엑셀이 "1/6"을 날짜로 자동 변환한 경우 복원
+  assert.equal(formatNeisStudentNumber({ grade: "2", classNum: "1/6/26" }), "2-1-6");
+  assert.equal(formatNeisStudentNumber({ grade: "2", classNum: "2026-01-06" }), "2-1-6");
+  assert.equal(formatNeisStudentNumber({ grade: "2", classNum: "1월 6일" }), "2-1-6");
+  // 반·번호 분리 열
+  assert.equal(formatNeisStudentNumber({ grade: "2", classNo: "3", studentNo: "15" }), "2-3-15");
+  assert.equal(formatNeisStudentNumber({ studentNo: "7" }), "7번");
+  // 반/번호 칸에 이름이 섞여 있어도 숫자만 추출하고 이름은 완전 차단
+  assert.equal(formatNeisStudentNumber({ grade: "2", classNum: "1/6 김민겸" }), "2-1-6");
+  assert.equal(formatNeisStudentNumber({ grade: "2", classNum: "김민겸" }), "");
+  assert.equal(formatNeisStudentNumber({ grade: "", classNum: "" }), "");
+
+  // 자연 숫자 정렬 확인
+  const neisSorted = ["2-8-25", "2-1-14", "2-1-6", "2-2-1", "미지정 #1", "2-1-4"].sort(compareStudentLabels);
+  assert.deepEqual(neisSorted, ["2-1-4", "2-1-6", "2-1-14", "2-2-1", "2-8-25", "미지정 #1"]);
+}
+
+// 5) 나이스(NEIS) 과목별세부능력및특기사항 업로드 엑셀 파싱 & 개인정보 완전 제외 검증
+{
+  const wb = MockXLSX.utils.book_new();
+  const rows = [
+    ["학년도", "학기", "학년", "학생개인번호", "과목", "과목코드", "반/번호", "성명", "학적변동\n구분", "세부능력 및 특기사항", "영재·발명교육 기록사항"],
+    ["2026", "2", "2", "2025000380", "세계 문화와 영어", "0003000041", "1/6", "김민겸", "재학", "스마트폰 없는 하루의 일화를 소재로 영문 글쓰기를 시도하고 문화 차이를 분석함.", ""],
+    ["2026", "2", "2", "2025000424", "세계 문화와 영어", "0003000041", "2/1", "BATBAYAR KHULAN", "재학", " 외국인 여행자를 위한 한국의 인사법과 대중교통 에티켓을 주제로 영문 안내 글을 작성함.", ""],
+    ["2026", "2", "2", "2025000347", "세계 문화와 영어", "0003000041", "8/25", "한예슬", "재학", "유네스코 세계유산 협약과 주요 유산의 보존 가치를 다룬 영문 자료를 독해함.", "창의적 발명 아이디어를 영문으로 정리해 발표함."],
+    // 내용 비어 있는 행은 건너뛰되 개인정보가 절대 남지 않아야 함
+    ["2026", "2", "2", "2025000999", "세계 문화와 영어", "0003000041", "3/5", "미작성학생", "전출", "", ""],
+    // 번호·학년·과목이 비어 있지만 본문이 있는 행(첨부 2번 파일 29행 패턴) → 미지정 번호 + 단일 과목/학년 승계
+    ["", "", "", "", "", "", "", "", "", "식품공학에 대한 학문적 관심을 바탕으로 학교 급식 문화를 영어로 비교 분석함.", ""],
+  ];
+  MockXLSX.utils.book_append_sheet(wb, MockXLSX.utils.aoa_to_sheet(rows), "과목별세부능력및특기사항");
+
+  const parsed = workbookToEntries(MockXLSX, wb, "xlsx");
+  assert.equal(parsed.mode, "neis");
+  assert.equal(parsed.students.length, 4);
+  assert.equal(parsed.skippedEmpty, 1);
+
+  const used = new Set();
+  const mapped = parsed.students.map((s) => ({ ...s, meta: allocateStudentLabel(s.rawLabel, used) }));
+  assert.deepEqual(mapped.map((m) => m.meta.label), ["2-1-6", "2-2-1", "2-8-25", "미지정 #1"]);
+  assert.equal(mapped[3].meta.noNumber, true);
+
+  // 번호·과목 비어 있는 보충 행이 단일 시트 학년(2)·과목('세계 문화와 영어')을 승계해 '개인별 세특' 오탐지가 나지 않아야 함
+  assert.equal(mapped[3].record.seteuk[0].grade, 2);
+  assert.equal(mapped[3].record.seteuk[0].subject, "세계 문화와 영어");
+  assert.equal(runRules(mapped[3].record).filter((x) => x.category === "개인별 세특").length, 0);
+
+  // 영재·발명교육 기록사항도 별도 세특 항목으로 포함되어야 함
+  assert.equal(mapped[2].record.seteuk.length, 2);
+  assert.ok(mapped[2].record.seteuk[1].subject.includes("영재·발명교육"));
+
+  // 규칙 점검 동작 확인 (8/25 학생의 '유네스코' → 상호·서비스명 위반)
+  const rules25 = runRules(mapped[2].record);
+  assert.ok(rules25.some((x) => x.category === "상호·서비스명" && x.quote === "유네스코"));
+
+  // 핵심 개인정보 보호 검증: 성명·학생개인번호·학적변동구분이 어떤 출력에도 없어야 함
+  const dump = JSON.stringify(mapped) + mapped.map((m) => inspectText(m.record)).join("\n");
+  for (const banned of ["김민겸", "BATBAYAR", "KHULAN", "한예슬", "미작성학생", "2025000380", "2025000424", "2025000347", "2025000999", "재학", "전출"]) {
+    assert.ok(!dump.includes(banned), `PRIVACY LEAK: found "${banned}" in NEIS parsed output`);
+  }
+}
+
+// 6) 나이스 다중 시트/영역(창체·행특·독서·출결) + 같은 학생 번호 병합 & 학기 구분 검증
+{
+  const wb1 = MockXLSX.utils.book_new();
+  MockXLSX.utils.book_append_sheet(wb1, MockXLSX.utils.aoa_to_sheet([
+    ["학년도", "학기", "학년", "학생개인번호", "과목", "반/번호", "성명", "세부능력 및 특기사항"],
+    ["2026", "1", "2", "2025000111", "국어", "1/6", "홍길동", "1학기 문학 작품을 비판적으로 감상하고 발표함."],
+  ]), "과목별세부능력및특기사항");
+  MockXLSX.utils.book_append_sheet(wb1, MockXLSX.utils.aoa_to_sheet([
+    ["학년도", "학년", "반", "번호", "성명", "특기사항"],
+    ["2026", "2", "1", "6", "홍길동", "학급 회의에서 의견을 체계적으로 정리하고 합의를 이끌어냄."],
+  ]), "자율활동");
+  MockXLSX.utils.book_append_sheet(wb1, MockXLSX.utils.aoa_to_sheet([
+    ["학년도", "학년", "반/번호", "성명", "행동특성 및 종합의견"],
+    ["2026", "2", "1/6", "홍길동", "학급 회의에서 의견을 체계적으로 정리하고 합의를 이끌어냄."],
+  ]), "행동특성및종합의견");
+  MockXLSX.utils.book_append_sheet(wb1, MockXLSX.utils.aoa_to_sheet([
+    ["학년도", "학년", "반/번호", "성명", "독서활동상황"],
+    ["2026", "2", "1/6", "홍길동", "코스모스(칼 세이건)"],
+  ]), "독서활동상황");
+  MockXLSX.utils.book_append_sheet(wb1, MockXLSX.utils.aoa_to_sheet([
+    ["학년도", "학년", "반/번호", "성명", "특기사항"],
+    ["2026", "2", "1/6", "홍길동", "독감으로 2일 결석함."],
+  ]), "출결상황");
+
+  const p1 = workbookToEntries(MockXLSX, wb1, "xlsx");
+  assert.equal(p1.mode, "neis");
+  assert.equal(p1.students.length, 1);
+  assert.equal(p1.students[0].rawLabel, "2-1-6");
+
+  // 2학기 국어 세특 추가 병합 → (1학기)국어 / (2학기)국어로 구분
+  const wb2 = MockXLSX.utils.book_new();
+  MockXLSX.utils.book_append_sheet(wb2, MockXLSX.utils.aoa_to_sheet([
+    ["학년도", "학기", "학년", "학생개인번호", "과목", "반/번호", "성명", "세부능력 및 특기사항"],
+    ["2026", "2", "2", "2025000111", "국어", "1/6", "홍길동", "2학기 비문학 지문의 논증 구조를 분석함."],
+  ]), "과목별세부능력및특기사항");
+  const p2 = workbookToEntries(MockXLSX, wb2, "xlsx");
+  const merged = mergeRecords(p1.students[0].record, p2.students[0].record);
+
+  assert.deepEqual(merged.seteuk.map((s) => s.subject), ["(1학기)국어", "(2학기)국어"]);
+  assert.equal(merged.creative.length, 1);
+  assert.equal(merged.behavior.length, 1);
+  assert.equal(merged.reading.length, 1);
+  assert.equal(merged.attendance.length, 1);
+  assert.ok(recordCount(merged) >= 5);
+
+  const mergedRules = runRules(merged);
+  assert.ok(mergedRules.some((x) => x.category === "영역 간 중복 문장"));
+  assert.ok(mergedRules.some((x) => x.category === "질병명"));
+  assert.ok(!JSON.stringify(merged).includes("홍길동"));
+  assert.ok(!JSON.stringify(merged).includes("2025000111"));
+}
+
+// 7) 앱 자체 단일 학생 엑셀(recordToWorkbook) 회귀 검증 & 비표준 엑셀 개인정보 열 제거 검증
+{
+  const singleRec = {
+    creative: [{ grade: 2, area: "자율활동", hours: 20, hope: null, text: "학급 자치 활동에 성실히 참여함." }],
+    grades: [],
+    seteuk: [{ grade: 2, kind: "일반", subject: "수학", text: "함수의 극한 개념을 탐구함." }],
+    behavior: [{ grade: 2, text: "배려심이 깊고 책임감이 강함." }],
+    attendance: [],
+    reading: [],
+  };
+  const appWb = recordToWorkbook(MockXLSX, singleRec);
+  const res = workbookToEntries(MockXLSX, appWb, "xlsx");
+  assert.equal(res.mode, "single");
+  assert.equal(res.record.seteuk.length, 1);
+  assert.equal(res.record.seteuk[0].subject, "수학");
+
+  // 비표준 엑셀에 성명·학생개인번호 열이 있어도 fallback 텍스트에서 제거되어야 함
+  const customWb = MockXLSX.utils.book_new();
+  MockXLSX.utils.book_append_sheet(customWb, MockXLSX.utils.aoa_to_sheet([
+    ["학생개인번호", "성명", "메모"],
+    ["2025000777", "비밀학생", "진로 탐색 활동 기록을 정리함."],
+  ]), "메모시트");
+  const customRes = workbookToEntries(MockXLSX, customWb, "xlsx");
+  assert.equal(customRes.mode, "single");
+  assert.ok(!customRes.record.rawText.includes("비밀학생"));
+  assert.ok(!customRes.record.rawText.includes("2025000777"));
+  assert.ok(customRes.record.rawText.includes("진로 탐색 활동"));
 }
 
 console.log("inspect-batch test: PASS");
