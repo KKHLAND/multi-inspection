@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { resolveStudentId, allocateStudentLabel, formatNeisStudentNumber, compareStudentLabels, cleanManualNumber } from "../public/student-id.js";
 import { scrub, inspectText } from "../public/parser.js";
-import { runRules, parseCustomTerms } from "../public/inspect-rules.js";
+import { runRules, runClassRules, parseCustomTerms, neisBytes, studentByteStats } from "../public/inspect-rules.js";
 import { recordToWorkbook, workbookToEntries, mergeRecords, recordCount } from "../public/formats.js";
 
 // 1) 파일명 숫자 정규화 & 개인정보(이름) 제거 검증
@@ -85,7 +85,7 @@ import { recordToWorkbook, workbookToEntries, mergeRecords, recordCount } from "
 
   const customTerms = parseCustomTerms("원묵 => 학교");
   const r1 = runRules(student1, { customTerms });
-  const r2 = runRules(student2, { customTerms });
+  const r2 = runRules(student2, { customTerms, checkShortLength: false });
 
   // 1번 학생: 대회, 상호명(유튜브), 맞춤법(역활), 질병명(독감), 사용자 지정 금지어(원묵), 과장된 표현(탁월), 세특 누락 의심(수학)
   const cats1 = new Set(r1.map((x) => x.category));
@@ -264,6 +264,116 @@ const MockXLSX = {
   assert.ok(!customRes.record.rawText.includes("비밀학생"));
   assert.ok(!customRes.record.rawText.includes("2025000777"));
   assert.ok(customRes.record.rawText.includes("진로 탐색 활동"));
+}
+
+// 8) 스킬 통합 규칙 점검 (완성형 외 오타·과목명 표기·부호·겹친 말·공통과목 합산·윤리문제 탐구 예외·본문 성명 마스킹·미입력·중복 행)
+{
+  const wb = MockXLSX.utils.book_new();
+  MockXLSX.utils.book_append_sheet(wb, MockXLSX.utils.aoa_to_sheet([
+    ["학년도", "학기", "학년", "학생개인번호", "과목", "과목코드", "반/번호", "성명", "학적변동\n구분", "세부능력 및 특기사항", "영재·발명교육 기록사항"],
+    // 1/1: 완성형 외 오타('뱔'), 과목명 붙여쓰기, 한 문장 안 반복, 앞뒤 공백, 본문 속 다른 학생 성명('박서정') 혼입
+    ["2025", "2", "2", "2025000101", "세계 문화와 영어", "0003000041", "1/1", "이수", "재학",
+      " 세계문화와영어 수업에서 개별 뱔표를 준비하며 자료를 구성하는 역할을 맡아 프레젠테이션을 제작하는 역할을 맡았으며 박서정 학생과 함께 토론함.  적극적으로 적극적인 태도로 탐구하며 정리하며 발표함.", ""],
+    // 1/2: 2글자 성명('이수')이 다른 학생 본문에 나와도 '이수'는 2글자라 오탐 마스킹되지 않아야 함
+    ["2025", "2", "2", "2025000102", "세계 문화와 영어", "0003000041", "1/2", "박서정", "재학",
+      "교육과정 이수 과정에서 문화적 차이를 객관적으로 분석하고 근거를 체계적으로 제시함.", ""],
+    // 1/3: 재학생 미입력 → '미입력(확인)'으로 포함
+    ["2025", "2", "2", "2025000103", "세계 문화와 영어", "0003000041", "1/3", "빈칸학생", "재학", "", ""],
+    // 1/4: 전출생 미입력 → 건너뜀
+    ["2025", "2", "2", "2025000104", "세계 문화와 영어", "0003000041", "1/4", "전출학생", "전출", "", ""],
+    // 1/2 중복 행
+    ["2025", "2", "2", "2025000102", "세계 문화와 영어", "0003000041", "1/2", "박서정", "재학",
+      "교육과정 이수 과정에서 문화적 차이를 객관적으로 분석하고 근거를 체계적으로 제시함.", ""],
+  ]), "과목별세부능력및특기사항");
+
+  const parsed = workbookToEntries(MockXLSX, wb, "xlsx");
+  assert.equal(parsed.mode, "neis");
+  assert.equal(parsed.students.length, 3); // 1/1, 1/2, 1/3 (1/4 전출생 제외)
+  assert.equal(parsed.missingCount, 1);
+  assert.equal(parsed.skippedEmpty, 1);
+  assert.equal(parsed.inlineNameMasked, 1);
+
+  const st1 = parsed.students.find((s) => s.rawLabel === "2-1-1");
+  const st2 = parsed.students.find((s) => s.rawLabel === "2-1-2");
+  const st3 = parsed.students.find((s) => s.rawLabel === "2-1-3");
+
+  // 본문 속 성명('박서정')은 ○○○로 마스킹되고 원문 성명은 어디에도 없어야 함
+  const allDump = JSON.stringify(parsed);
+  for (const nm of ["박서정", "빈칸학생", "전출학생", "2025000101", "2025000102", "2025000103", "2025000104"]) {
+    assert.ok(!allDump.includes(nm), `PRIVACY LEAK: found ${nm}`);
+  }
+  assert.ok(st1.record.seteuk[0].text.includes("○○○"));
+  // 2글자 이름('이수')은 다른 학생(1/2) 본문의 일반어 '이수'를 건드리지 않아야 함
+  assert.ok(st2.record.seteuk[0].text.includes("교육과정 이수 과정에서"));
+
+  const r1 = runRules(st1.record);
+  const cats1 = new Set(r1.map((x) => x.category));
+  assert.ok(cats1.has("오타 의심"), "expected 오타 의심 for 뱔");
+  assert.ok(cats1.has("과목명 표기"), "expected 과목명 표기");
+  assert.ok(cats1.has("본문 속 개인정보"), "expected 본문 속 개인정보");
+  assert.ok(cats1.has("겹친 말"), "expected 겹친 말");
+  assert.ok(cats1.has("연결어미 반복"), "expected 연결어미 반복");
+  assert.ok(cats1.has("한 문장 안 반복"), "expected 한 문장 안 반복");
+  assert.ok(cats1.has("띄어쓰기·부호"), "expected 띄어쓰기·부호");
+  assert.ok(cats1.has("학년도 확인"), "expected 학년도 확인 for 2025");
+
+  const r2 = runRules(st2.record);
+  assert.ok(r2.some((x) => x.category === "중복 행"), "expected 중복 행");
+  assert.ok(r2.some((x) => x.category === "분량 적음"), "expected 분량 적음");
+
+  const r3 = runRules(st3.record);
+  assert.ok(r3.some((x) => x.category === "미입력"), "expected 미입력");
+
+  // 공통과목 1·2 합산 1,500바이트 초과 & 연구보고서 예외 과목('윤리문제 탐구') 검증
+  const longHalf = "가나다라마바사아자차카타파하 ".repeat(22) + "함."; // ~860B
+  const commonRec = {
+    creative: [], grades: [], behavior: [], attendance: [], reading: [],
+    seteuk: [
+      { grade: 1, kind: "일반", subject: "공통국어1", text: longHalf },
+      { grade: 1, kind: "일반", subject: "공통국어2", text: longHalf },
+      { grade: 2, kind: "일반", subject: "윤리문제 탐구", text: "윤리적 딜레마를 주제로 연구보고서를 작성하며 근거를 정리함. ".repeat(6) },
+    ],
+    meta: { pages: 0, masked: 0, warnings: [], source: "neis-xlsx" },
+  };
+  const rc = runRules(commonRec);
+  assert.ok(rc.some((x) => x.category === "공통과목 글자 수 초과" && x.level === "위반"));
+  assert.ok(!rc.some((x) => x.category === "소논문·연구보고서"), "윤리문제 탐구 should be exempt from 소논문·연구보고서");
+
+  // NEIS 바이트 계산: 가운뎃점(·)은 안전하게 3바이트, ASCII는 1바이트
+  assert.equal(neisBytes("가·a\n"), 3 + 3 + 1 + 2);
+  const stats = studentByteStats(commonRec);
+  assert.ok(stats && stats.maxBytes > 800 && stats.maxLimit === 1500);
+}
+
+// 9) 학급·분반 교차 점검 (학생 간 유사도 35%/70% · 동일 문장 · 자주 쓴 표현 — PDF/엑셀 공통)
+{
+  const baseText = "외국인 여행자를 위한 한국의 인사법과 식사 예절을 주제로 영문 안내 글을 작성하며 문화적 맥락에 맞는 어휘를 선별하고 서론과 본론과 결론의 유기적 구조를 갖추어 영어 독해 및 작문 역량을 한층 심화함.";
+  const nearCopy = "외국인 여행자를 위한 한국의 인사법과 식사 예절을 주제로 영문 안내 글을 작성하며 문화적 맥락에 맞는 어휘를 선별하고 서론과 본론과 결론의 유기적 구조를 갖추어 영어 독해 및 작문 역량을 꾸준히 발전시킴.";
+  const sharedSent = "영화 감상 후 서로 다른 음식 문화가 조화를 이루는 과정을 분석하며 상호 존중의 가치를 논리적으로 서술함.";
+  const makeStu = (id, label, text) => ({
+    id, label,
+    record: {
+      creative: [], grades: [], behavior: [], attendance: [], reading: [],
+      seteuk: [{ grade: 2, kind: "일반", subject: "세계 문화와 영어", text }],
+      meta: { pages: 0, masked: 0, warnings: [], source: "pdf" },
+    },
+  });
+  const classStudents = [
+    makeStu("s1", "1번", baseText + " " + sharedSent),
+    makeStu("s2", "2번", nearCopy + " " + sharedSent),
+    makeStu("s3", "3번", "한국과 미국의 미디어 소비 문화를 비교하는 영문 에세이에서 근거를 체계적으로 제시하며 영어 독해 및 작문 역량을 기름. " + sharedSent),
+    makeStu("s4", "4번", "한국 전통 주거 양식인 한옥과 온돌의 원리를 영문 블로그로 소개하며 어휘 선택을 정교화하고 영어 독해 및 작문 역량을 심화함. " + sharedSent),
+  ];
+
+  const cls = runClassRules(classStudents);
+  // 1번 ↔ 2번: 70%+ 거의 같음
+  assert.ok(cls.pairs.some((p) => p.sim >= 0.7 && ((p.aLabel === "1번" && p.bLabel === "2번") || (p.aLabel === "2번" && p.bLabel === "1번"))));
+  assert.ok((cls.perStudentIssues.get("s1") || []).some((x) => x.category === "다른 학생과 거의 같음" && x.level === "주의"));
+  // 4명 모두 공유한 30자 이상 동일 문장
+  assert.ok((cls.perStudentIssues.get("s3") || []).some((x) => x.category === "다른 학생과 같은 문장"));
+  // 4명 이상 반복된 자주 쓴 표현 집계
+  assert.ok(cls.commonPhrases.length > 0);
+  assert.ok(cls.commonPhrases.some((cp) => cp.count === 4 && cp.phrase.includes("서로 다른 음식")));
 }
 
 console.log("inspect-batch test: PASS");

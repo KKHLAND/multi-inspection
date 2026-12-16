@@ -441,12 +441,20 @@ mark { background: color-mix(in srgb, var(--warn) 30%, transparent); color: inhe
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.err { background: var(--bad); color: #fff; }
 
+/* 학급 교차 점검 (학생 간 유사·중복 / 자주 쓴 표현) */
+.cross-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+.cross-card { padding: 18px 20px; }
+.cross-list { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow: auto; }
+.cross-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 7px 10px; border-radius: 10px; background: var(--surface-2); font-size: 13px; }
+.cross-phrase { color: var(--text); word-break: keep-all; }
+
 /* ===== 반응형 ===== */
 @media (max-width: 1080px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .side { position: static; min-width: 0; }
   .stat-row { grid-template-columns: repeat(3, 1fr); }
   .stu-list { max-height: 220px; }
+  .cross-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {
   main { padding: 18px 16px 64px; }

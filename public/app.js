@@ -1,6 +1,6 @@
 import * as pdfjsLib from "/vendor/pdf.min.mjs";
 import { parseSaenggibu, inspectText } from "/parser.js";
-import { runRules, inspectEntries, parseCustomTerms, DEFAULT_TERMS, LEVELS, INSPECT_AREAS } from "/inspect-rules.js";
+import { runRules, runClassRules, inspectEntries, parseCustomTerms, studentByteStats, DEFAULT_TERMS, LEVELS, INSPECT_AREAS } from "/inspect-rules.js";
 import { makeOcr } from "/ocr.js";
 import { recordCount, recordToJSON, jsonToRecord, recordToMarkdown, markdownToRecord, recordToWorkbook, workbookToEntries, mergeRecords } from "/formats.js";
 import { resolveStudentId, allocateStudentLabel, toSafeFileId, compareStudentLabels, cleanManualNumber } from "/student-id.js";
@@ -79,6 +79,7 @@ const S = {
   allFilter: { student: "all", level: "all", area: "all", source: "all", q: "", hideDone: false },
   batch: { running: false, total: 0, done: 0, currentId: null, currentLabel: "", abort: null },
   uploadNotice: null, // { sanitized, noNumber, duplicate, failed: [] }
+  classAnalysis: { pairs: [], commonPhrases: [], totalChecked: 0 },
 };
 
 // ---------------- 유틸 ----------------
@@ -442,7 +443,7 @@ async function handleFiles(fileList, { append = false } = {}) {
   const mergedStudents = new Set();
   const failed = [];
   let sanitized = 0, noNumber = 0, duplicate = 0;
-  let neisFiles = 0, neisStudents = 0, neisMerged = 0, neisSkippedEmpty = 0;
+  let neisFiles = 0, neisStudents = 0, neisMerged = 0, neisSkippedEmpty = 0, neisMissing = 0, neisInlineMasked = 0;
 
   const ocrBundle = pdfOcr();
   try {
@@ -464,6 +465,8 @@ async function handleFiles(fileList, { append = false } = {}) {
         if (parsed.mode === "neis") {
           neisFiles++;
           neisSkippedEmpty += parsed.skippedEmpty || 0;
+          neisMissing += parsed.missingCount || 0;
+          neisInlineMasked += parsed.inlineNameMasked || 0;
           for (const entry of parsed.students) {
             // 같은 번호의 나이스 엑셀 기록이 이미 있으면 한 학생으로 통합(번호 미지정 행은 절대 통합하지 않음)
             if (!entry.noNumber && entry.rawLabel && neisByLabel.has(entry.rawLabel)) {
@@ -547,11 +550,12 @@ async function handleFiles(fileList, { append = false } = {}) {
 
   S.students = append ? [...S.students, ...added] : added;
   sortStudents();
+  runClassCrossChecks();
   if (!S.currentId || !S.students.some((s) => s.id === S.currentId)) {
     S.currentId = S.students[0].id;
   }
   S.uploadNotice = (sanitized || noNumber || duplicate || neisFiles || failed.length)
-    ? { sanitized, noNumber, duplicate, neisFiles, neisStudents, neisMerged, neisSkippedEmpty, failed }
+    ? { sanitized, noNumber, duplicate, neisFiles, neisStudents, neisMerged, neisSkippedEmpty, neisMissing, neisInlineMasked, failed }
     : (append ? S.uploadNotice : null);
 
   $("#landing").hidden = true;
@@ -581,7 +585,7 @@ function initSide() {
   $("#resetBtn").onclick = () => {
     if (S.batch.running) return toast("진행 중인 AI 점검을 먼저 중지하세요.", true);
     if (S.students.length && !confirm(`업로드된 ${S.students.length}명의 생기부와 점검 결과가 모두 사라집니다. 초기화할까요?`)) return;
-    S.students = []; S.currentId = null; S.uploadNotice = null;
+    S.students = []; S.currentId = null; S.uploadNotice = null; S.classAnalysis = { pairs: [], commonPhrases: [], totalChecked: 0 };
     $("#workspace").hidden = true;
     $("#landing").hidden = false;
     $("#dzStatus").hidden = true;
@@ -737,17 +741,38 @@ function runRuleCheck(student) {
   student.inspect.ranAt = new Date();
 }
 
+// 학급·분반 전체 교차 점검 (학생 간 유사도 · 완전 동일 문장 · 자주 쓴 표현)
+function runClassCrossChecks() {
+  const analysis = runClassRules(S.students);
+  S.classAnalysis = { pairs: analysis.pairs, commonPhrases: analysis.commonPhrases, totalChecked: analysis.totalChecked };
+  const order = { 위반: 0, 주의: 1, 확인: 2 };
+  const areaIdx = (a) => { const i = INSPECT_AREAS.indexOf(a); return i < 0 ? 99 : i; };
+  for (const st of S.students) {
+    const prev = new Map(st.inspect.rule.map((x) => [itemKey(x), x]));
+    const own = st.inspect.rule.filter((x) => !x.cross);
+    const cross = (analysis.perStudentIssues.get(st.id) || []).map((x) => {
+      const p = prev.get(itemKey(x));
+      return p ? { ...x, done: p.done, ignored: p.ignored } : x;
+    });
+    st.inspect.rule = [...own, ...cross].sort((a, b) => order[a.level] - order[b.level] || areaIdx(a.area) - areaIdx(b.area) || a.grade - b.grade);
+  }
+}
+
 function runAllRuleChecks() {
   for (const st of S.students) runRuleCheck(st);
+  runClassCrossChecks();
 }
 
 // ---------------- AI 정밀 점검 (단일 + 다중 순차 큐) ----------------
 function dedupeAi(student, items) {
   const rules = student.inspect.rule;
   const n = (s) => String(s || "").replace(/\s/g, "");
+  const bodyNorm = n(student.inspectText);
   return items.filter((a) => {
     const q = n(a.quote);
     if (!q) return false;
+    // AI가 원문에 없는 구절을 임의로 지어낸 경우 제외
+    if (bodyNorm && q.length >= 2 && !bodyNorm.includes(q)) return false;
     return !rules.some((r) => r.area === a.area && (r.grade === a.grade || !a.grade) && r.category !== "영문 표기" && (q.includes(n(r.quote)) || n(r.quote).includes(q)) && n(r.quote).length >= 2);
   });
 }
@@ -919,6 +944,7 @@ function editStudentNumber(student) {
   student.safeFileId = toSafeFileId(finalLabel);
   student.noNumber = false;
   sortStudents();
+  runClassCrossChecks();
   renderAll();
   toast(`학생 번호를 ‘${student.label}’(으)로 바꿨습니다.`);
 }
@@ -929,11 +955,13 @@ function removeStudent(student) {
   S.students = S.students.filter((s) => s.id !== student.id);
   if (!S.students.length) {
     S.currentId = null;
+    S.classAnalysis = { pairs: [], commonPhrases: [], totalChecked: 0 };
     $("#workspace").hidden = true;
     $("#landing").hidden = false;
     return;
   }
   if (S.currentId === student.id) S.currentId = S.students[0].id;
+  runClassCrossChecks();
   renderAll();
   toast(`${student.label}을(를) 목록에서 삭제했습니다.`);
 }
@@ -951,7 +979,9 @@ function renderSummary() {
     if (!n) return "";
     const msgs = [];
     if (n.neisFiles) msgs.push(`나이스 엑셀 ${n.neisFiles}개에서 성명·학생개인번호 등 개인정보 열을 자동 제외하고 학생 번호별로 ${n.neisStudents}명${n.neisMerged ? `(+기존 ${n.neisMerged}건 통합)` : ""}을 불러왔습니다.`);
-    if (n.neisSkippedEmpty) msgs.push(`기록 내용이 비어 있는 ${n.neisSkippedEmpty}행은 건너뛰었습니다.`);
+    if (n.neisInlineMasked) msgs.push(`본문 안에서 학생 명단의 성명과 일치한 표현 ${n.neisInlineMasked}곳을 ○로 가리고 ‘본문 속 개인정보’로 표시했습니다.`);
+    if (n.neisMissing) msgs.push(`기록이 비어 있는 재학생 ${n.neisMissing}건은 ‘미입력(확인)’으로 포함했습니다.`);
+    if (n.neisSkippedEmpty) msgs.push(`전출·빈 행 ${n.neisSkippedEmpty}건은 건너뛰었습니다.`);
     if (n.sanitized) msgs.push(`파일명에 문자가 포함된 ${n.sanitized}건은 개인정보 보호를 위해 숫자만 남기거나 익명 번호로 자동 가림 처리했습니다.`);
     if (n.noNumber) msgs.push(`번호가 없는 자료 ${n.noNumber}건은 ‘미지정’으로 표시했습니다. 번호 옆 연필 아이콘으로 학생 번호를 지정할 수 있습니다.`);
     if (n.duplicate) msgs.push(`중복된 번호 ${n.duplicate}건에는 (2) 등을 붙여 구분했습니다.`);
@@ -1003,7 +1033,7 @@ function renderSummary() {
         <button class="btn-ghost sm" id="sumXlsx" type="button">${icon("download")}통합 엑셀(.xlsx)</button>
         <button class="btn-ghost sm" id="sumPrint" type="button">${icon("print")}학급 리포트 인쇄·PDF</button>
       </div>
-      <p class="hint" style="text-align:left;margin:8px 0 0">기준: 2026학년도 학교생활기록부 기재요령(고등학교)·현장점검 도움자료·학교 표현 규정. 통합 엑셀에는 <b>학급요약 · 전체점검결과 · 학생별 시트</b>가 모두 포함됩니다.</p>
+      <p class="hint" style="text-align:left;margin:8px 0 0">기준: 2026학년도 학교생활기록부 기재요령(고등학교)·현장점검 도움자료·학교 표현 규정. 통합 엑셀에는 <b>학급요약 · 전체점검결과 · 중복문구 · 자주쓴표현 · 학생별 시트</b>가 모두 포함됩니다.</p>
     </div>
 
     <div class="card q-toolbar">
@@ -1051,6 +1081,7 @@ function renderSummary() {
                   ? `<span class="badge bad" title="${esc(I.error)}">실패</span><div class="ov-cell" style="margin-top:4px;color:var(--bad)">${esc(I.error.slice(0, 70))}</div>`
                   : `<span class="badge">규칙만 완료</span>`;
             const r = st.record;
+            const bs = studentByteStats(r);
             const areaCounts = [
               r.seteuk.length ? `세특 ${r.seteuk.length}` : "",
               r.creative.filter((x) => x.text).length ? `창체 ${r.creative.filter((x) => x.text).length}` : "",
@@ -1058,9 +1089,11 @@ function renderSummary() {
               r.reading?.length ? `독서 ${r.reading.length}` : "",
               r.attendance?.length ? `출결 ${r.attendance.length}` : "",
             ].filter(Boolean);
+            const byteTag = bs ? `${bs.maxBytes.toLocaleString()}B (${Math.round(bs.maxRatio * 100)}%)` : "";
             const metaParts = [
               r.meta.pages ? `${r.meta.pages}쪽` : SOURCE_LABEL[r.meta.source] || "",
               r.meta.pages ? `세특 ${r.seteuk.length}` : (areaCounts.slice(0, 2).join(" · ") || "텍스트"),
+              byteTag,
               r.meta.masked ? `마스킹 ${r.meta.masked}` : "",
             ].filter(Boolean).join(" · ");
             return `<tr class="${st.id === S.currentId ? "is-cur" : ""}" data-sid="${st.id}">
@@ -1090,7 +1123,39 @@ function renderSummary() {
           }).join("") : `<tr><td colspan="9" style="text-align:center;padding:36px;color:var(--text-3)">조건에 맞는 학생이 없습니다.</td></tr>`}
         </tbody>
       </table>
-    </div>`;
+    </div>
+    ${(S.classAnalysis.pairs.length || S.classAnalysis.commonPhrases.length) ? `
+    <div class="cross-grid">
+      <div class="card cross-card">
+        <div class="sec-head">
+          <h3>학생 간 유사·중복 기록</h3>
+          <span class="sub">35% 이상 겹치는 쌍 ${S.classAnalysis.pairs.length}건</span>
+        </div>
+        ${S.classAnalysis.pairs.length ? `<div class="cross-list">${S.classAnalysis.pairs.slice(0, 25).map((pr) => `
+          <div class="cross-row">
+            <span class="badge ${pr.sim >= 0.7 ? "warn" : ""}">${Math.round(pr.sim * 100)}%</span>
+            <span class="badge">${esc(I_AREA_LABEL[pr.area] || pr.area)}${pr.subject ? ` · ${esc(pr.subject)}` : ""}</span>
+            <button type="button" class="stu-link" data-jump="${pr.aId}">${esc(pr.aLabel)}</button>
+            <span class="muted">↔</span>
+            <button type="button" class="stu-link" data-jump="${pr.bId}">${esc(pr.bLabel)}</button>
+          </div>`).join("")}${S.classAnalysis.pairs.length > 25 ? `<p class="hint" style="margin:8px 0 0">외 ${S.classAnalysis.pairs.length - 25}건은 통합 엑셀 ‘중복문구’ 시트에서 모두 확인할 수 있습니다.</p>` : ""}</div>`
+          : `<p class="hint" style="text-align:left;margin:0">35% 이상 겹치는 학생 간 기록이 없습니다.</p>`}
+      </div>
+      <div class="card cross-card">
+        <div class="sec-head">
+          <h3>학급 자주 쓴 표현</h3>
+          <span class="sub">대상 ${S.classAnalysis.totalChecked}명 중 20% 이상 반복 · ${S.classAnalysis.commonPhrases.length}건</span>
+        </div>
+        ${S.classAnalysis.commonPhrases.length ? `<div class="cross-list">${S.classAnalysis.commonPhrases.slice(0, 20).map((cp) => `
+          <div class="cross-row">
+            <span class="badge accent">${cp.count}명 (${Math.round(cp.ratio * 100)}%)</span>
+            <span class="cross-phrase">${esc(cp.phrase)}</span>
+          </div>`).join("")}${S.classAnalysis.commonPhrases.length > 20 ? `<p class="hint" style="margin:8px 0 0">외 ${S.classAnalysis.commonPhrases.length - 20}건은 통합 엑셀 ‘자주쓴표현’ 시트에서 확인할 수 있습니다.</p>` : ""}</div>`
+          : `<p class="hint" style="text-align:left;margin:0">다수 학생에게 반복된 상투적 표현이 발견되지 않았습니다.</p>`}
+      </div>
+    </div>` : ""}`;
+
+  $$("[data-jump]", p).forEach((b) => { b.onclick = () => selectStudent(b.dataset.jump, "student"); });
 
   $("#closeNotice")?.addEventListener("click", () => { S.uploadNotice = null; renderSummary(); });
   $("#stopBatchTop")?.addEventListener("click", stopBatchAI);
@@ -1398,7 +1463,7 @@ function renderStudentInspect() {
   bindStudentBar(p, st, "student");
   $("#iRunAi")?.addEventListener("click", () => runSingleInspectAI(st));
   $("#iRetry")?.addEventListener("click", () => runSingleInspectAI(st));
-  $("#iRerun").onclick = () => { runRuleCheck(st); renderAll(); toast(`${st.label} 규칙 점검을 다시 했습니다 (${st.inspect.rule.length}건).`); };
+  $("#iRerun").onclick = () => { runRuleCheck(st); runClassCrossChecks(); renderAll(); toast(`${st.label} 규칙 점검을 다시 했습니다 (${st.inspect.rule.length}건).`); };
   $("#iGoData").onclick = () => setTab("data");
   $("#iLevel").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; I.filter.level = b.dataset.lv; renderStudentInspect(); };
   $("#iSearch").oninput = (e) => { I.filter.q = e.target.value; const pos = e.target.selectionStart; renderStudentInspect(); const s = $("#iSearch"); s.focus(); s.setSelectionRange(pos, pos); };
@@ -1550,6 +1615,7 @@ function bindEditCard(st) {
       st.inspectText = inspectText(r);
       st.edit = { fmt, draft: null };
       runRuleCheck(st);
+      runClassCrossChecks();
       renderAll();
       toast(`${st.label} 편집 내용을 적용하고 규칙 점검을 갱신했습니다.`);
     } catch (err) { toast(err.message, true); }
@@ -1594,24 +1660,32 @@ function uniqueSheetName(base, used) {
   return name;
 }
 
-// 학급 통합 엑셀 (학급요약 + 전체점검결과 + 학생별 시트)
+// 엑셀 셀 수식 오인(=, +, -, @ 시작 문자열) 방어
+const safeCell = (v) => (typeof v === "string" && /^[=+\-@]/.test(v) ? `'${v}` : v);
+const safeRows = (rows) => rows.map((row) => row.map(safeCell));
+
+// 학급 통합 엑셀 (학급요약 + 전체점검결과 + 중복문구 + 자주쓴표현 + 학생별 시트)
 async function exportBatchXlsx() {
   if (!S.students.length) return toast("내보낼 학생 데이터가 없습니다.", true);
   try {
     const XLSX = await loadXLSX();
     const wb = XLSX.utils.book_new();
-    const usedNames = new Set(["학급요약", "전체점검결과"]);
+    const usedNames = new Set(["학급요약", "전체점검결과", "중복문구", "자주쓴표현"]);
     const c = classCounts();
 
     // 1) 학급요약 시트
-    const sumHead = ["학생번호", "구분·쪽수", "위반", "주의", "확인", "합계", "처리 완료", "규칙 점검", "AI 점검", "AI 상태", "AI 점검 총평"];
+    const sumHead = ["학생번호", "구분·쪽수", "최대 바이트", "한도", "사용률", "위반", "주의", "확인", "합계", "처리 완료", "규칙 점검", "AI 점검", "AI 상태", "AI 점검 총평"];
     const sumRows = S.students.map((st) => {
       const sc = studentCounts(st);
+      const bs = studentByteStats(st.record);
       const live = studentLiveItems(st);
       const aiState = st.inspect.state === "done" ? "완료" : st.inspect.state === "error" ? `실패(${st.inspect.error.slice(0, 30)})` : "미실행";
       return [
         st.label,
         st.record.meta.pages ? `PDF ${st.record.meta.pages}쪽` : SOURCE_LABEL[st.record.meta.source] || "",
+        bs ? bs.maxBytes : "",
+        bs ? bs.maxLimit : "",
+        bs ? `${Math.round(bs.maxRatio * 100)}%` : "",
         sc.bad, sc.warn, sc.info, sc.total, sc.done,
         live.filter((x) => x.source === "규칙").length,
         live.filter((x) => x.source === "AI").length,
@@ -1627,15 +1701,15 @@ async function exportBatchXlsx() {
       [],
       sumHead,
       ...sumRows,
-      ["학급 합계", `${S.students.length}명`, c.bad, c.warn, c.info, c.total, c.done,
+      ["학급 합계", `${S.students.length}명`, "", "", "", c.bad, c.warn, c.info, c.total, c.done,
         allClassLiveItems().filter((x) => x.source === "규칙").length,
         allClassLiveItems().filter((x) => x.source === "AI").length,
         `AI 완료 ${c.aiDone}/${S.students.length}명`, ""],
       [],
-      ["※ 자동 점검은 보조 도구입니다. 최종 판단과 수정은 NEIS 원본에서 담당 교사가 직접 확인하세요."],
+      ["※ 자동 점검은 보조 도구입니다. 최종 판단과 수정은 NEIS 원본에서 담당 교사와 학교 학업성적관리위원회가 직접 확인하세요."],
     ];
-    const wsSummary = XLSX.utils.aoa_to_sheet(sumSheetData);
-    wsSummary["!cols"] = [12, 12, 8, 8, 8, 8, 10, 10, 10, 14, 60].map((wch) => ({ wch }));
+    const wsSummary = XLSX.utils.aoa_to_sheet(safeRows(sumSheetData));
+    wsSummary["!cols"] = [12, 12, 10, 8, 8, 8, 8, 8, 8, 10, 10, 10, 14, 60].map((wch) => ({ wch }));
     XLSX.utils.book_append_sheet(wb, wsSummary, "학급요약");
 
     // 2) 전체점검결과 시트
@@ -1648,12 +1722,30 @@ async function exportBatchXlsx() {
         allRows.push([seq++, st.label, x.level, x.grade || "", I_AREA_LABEL[x.area] || x.area, x.subject, x.category, x.quote, x.context || "", x.problem, x.basis, x.fix, x.source, x.done ? "완료" : ""]);
       }
     }
-    const wsAll = XLSX.utils.aoa_to_sheet([allHead, ...allRows]);
+    const wsAll = XLSX.utils.aoa_to_sheet(safeRows([allHead, ...allRows]));
     wsAll["!cols"] = [6, 11, 6, 5, 8, 14, 18, 30, 44, 50, 30, 44, 8, 8].map((wch) => ({ wch }));
     wsAll["!autofilter"] = { ref: `A1:N${allRows.length + 1}` };
     XLSX.utils.book_append_sheet(wb, wsAll, "전체점검결과");
 
-    // 3) 학생별 시트
+    // 3) 중복문구 시트 (학생 간 유사도 35% 이상)
+    const dupHead = ["일치율", "영역", "학년", "과목", "학생 1", "학생 2"];
+    const dupRows = S.classAnalysis.pairs.length
+      ? S.classAnalysis.pairs.map((pr) => [`${Math.round(pr.sim * 100)}%`, I_AREA_LABEL[pr.area] || pr.area, pr.grade || "", pr.subject || "", pr.aLabel, pr.bLabel])
+      : [["35% 이상 겹치는 기록 없음", "", "", "", "", ""]];
+    const wsDup = XLSX.utils.aoa_to_sheet(safeRows([dupHead, ...dupRows]));
+    wsDup["!cols"] = [10, 10, 6, 18, 14, 14].map((wch) => ({ wch }));
+    XLSX.utils.book_append_sheet(wb, wsDup, "중복문구");
+
+    // 4) 자주쓴표현 시트 (반복 상투어)
+    const comHead = ["표현", "학생 수", "비율"];
+    const comRows = S.classAnalysis.commonPhrases.length
+      ? S.classAnalysis.commonPhrases.map((cp) => [cp.phrase, cp.count, `${Math.round(cp.ratio * 100)}%`])
+      : [["20% 이상(최소 4명) 반복된 표현 없음", "", ""]];
+    const wsCom = XLSX.utils.aoa_to_sheet(safeRows([comHead, ...comRows]));
+    wsCom["!cols"] = [56, 10, 10].map((wch) => ({ wch }));
+    XLSX.utils.book_append_sheet(wb, wsCom, "자주쓴표현");
+
+    // 5) 학생별 시트
     const stuHead = ["번호", "수준", "학년", "영역", "과목", "문제 유형", "문제 구절", "앞뒤 문맥", "문제 내용", "근거", "수정 방향", "점검 방식", "처리 여부"];
     for (const st of S.students) {
       const sorted = sortItemsForExport(studentLiveItems(st));
@@ -1667,14 +1759,14 @@ async function exportBatchXlsx() {
         stuHead,
         ...rows,
       ];
-      const wsStu = XLSX.utils.aoa_to_sheet(top);
+      const wsStu = XLSX.utils.aoa_to_sheet(safeRows(top));
       wsStu["!cols"] = [6, 6, 5, 8, 14, 18, 30, 44, 50, 30, 44, 8, 8].map((wch) => ({ wch }));
       XLSX.utils.book_append_sheet(wb, wsStu, uniqueSheetName(st.label, usedNames));
     }
 
     const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
     saveBlob(new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `생기부_다중점검_${isoDate()}.xlsx`);
-    toast(`통합 엑셀 파일(학급요약·전체결과·학생별 ${S.students.length}시트)을 저장했습니다.`);
+    toast(`통합 엑셀 파일(학급요약·전체결과·중복문구·자주쓴표현·학생별 ${S.students.length}시트)을 저장했습니다.`);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -1687,7 +1779,7 @@ async function exportStudentXlsx(st) {
     const sorted = sortItemsForExport(items);
     const head = ["번호", "수준", "학년", "영역", "과목", "문제 유형", "문제 구절", "앞뒤 문맥", "문제 내용", "근거", "수정 방향", "점검 방식", "처리 여부"];
     const rows = sorted.map((x, i) => [i + 1, x.level, x.grade || "", I_AREA_LABEL[x.area] || x.area, x.subject, x.category, x.quote, x.context || "", x.problem, x.basis, x.fix, x.source, x.done ? "완료" : ""]);
-    const ws = XLSX.utils.aoa_to_sheet([head, ...rows]);
+    const ws = XLSX.utils.aoa_to_sheet(safeRows([head, ...rows]));
     ws["!cols"] = [6, 6, 5, 8, 14, 18, 30, 44, 50, 30, 44, 8, 8].map((wch) => ({ wch }));
     ws["!autofilter"] = { ref: `A1:M${rows.length + 1}` };
     const cnt = (lv) => items.filter((x) => x.level === lv).length;
@@ -1701,7 +1793,7 @@ async function exportStudentXlsx(st) {
       ...($("#inspectGuide").value.trim() ? [[], ["추가 점검 지침", $("#inspectGuide").value.trim()]] : []),
       [], ["※ 자동 점검은 보조 도구입니다. 최종 판단과 수정은 NEIS 원본에서 담당 교사가 직접 확인하세요."],
     ];
-    const ws2 = XLSX.utils.aoa_to_sheet(sum);
+    const ws2 = XLSX.utils.aoa_to_sheet(safeRows(sum));
     ws2["!cols"] = [{ wch: 16 }, { wch: 90 }];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "점검결과");

@@ -60,15 +60,30 @@ export function mergeRecords(base, incoming) {
     const k = keyFn(item);
     if (!arr.some((x) => keyFn(x) === k)) arr.push(item);
   };
+  const addDup = (dup) => {
+    base.meta.duplicateRows ||= [];
+    if (!base.meta.duplicateRows.some((d) => d.area === dup.area && d.grade === dup.grade && d.subject === dup.subject && d.semester === dup.semester)) {
+      base.meta.duplicateRows.push(dup);
+    }
+  };
   for (const c of incoming.creative || []) {
-    pushUnique(base.creative, { ...c }, (x) => `${x.grade}|${x.area}|${x.text}`);
+    if (!c.missing && base.creative.some((x) => !x.missing && x.grade === c.grade && x.area === c.area && x.text && c.text)) {
+      addDup({ area: c.area, grade: c.grade, subject: "", semester: null });
+    }
+    pushUnique(base.creative, { ...c }, (x) => `${x.grade}|${x.area}|${x.missing ? "M" : x.text}`);
   }
   for (const g of incoming.grades || []) {
     pushUnique(base.grades, { ...g }, (x) => `${x.grade}|${x.semester ?? ""}|${x.subject}|${x.credits}`);
   }
   for (const s of incoming.seteuk || []) {
     const item = { ...s };
-    const sameText = base.seteuk.some((x) => x.grade === item.grade && x.text === item.text && x.subject.replace(/^\(\d학기\)/, "") === item.subject.replace(/^\(\d학기\)/, ""));
+    const cleanSubj = (v) => String(v || "").replace(/^\(\d학기\)/, "");
+    const sameKey = base.seteuk.find((x) => !x.missing && !item.missing && x.grade === item.grade && cleanSubj(x.subject) === cleanSubj(item.subject) && (x.semester ?? null) === (item.semester ?? null));
+    if (sameKey) {
+      addDup({ area: "세부능력및특기사항", grade: item.grade, subject: cleanSubj(item.subject), semester: item.semester ?? null });
+      if (sameKey.text === item.text) continue;
+    }
+    const sameText = base.seteuk.some((x) => x.grade === item.grade && x.text === item.text && !!x.missing === !!item.missing && cleanSubj(x.subject) === cleanSubj(item.subject));
     if (sameText) continue;
     // 같은 학년·과목에 다른 학기 세특이 합쳐지면 (n학기) 표기를 붙여 원문 보기 시 구분한다
     const existingSameSubj = base.seteuk.find((x) => x.grade === item.grade && x.subject === item.subject && x.semester && item.semester && x.semester !== item.semester);
@@ -79,15 +94,25 @@ export function mergeRecords(base, incoming) {
     base.seteuk.push(item);
   }
   for (const b of incoming.behavior || []) {
-    pushUnique(base.behavior, { ...b }, (x) => `${x.grade}|${x.text}`);
+    if (!b.missing && base.behavior.some((x) => !x.missing && x.grade === b.grade && x.text && b.text)) {
+      addDup({ area: "행동특성및종합의견", grade: b.grade, subject: "", semester: null });
+    }
+    pushUnique(base.behavior, { ...b }, (x) => `${x.grade}|${x.missing ? "M" : x.text}`);
   }
   for (const a of incoming.attendance || []) {
-    pushUnique(base.attendance, { ...a }, (x) => `${x.grade}|${x.text}`);
+    pushUnique(base.attendance, { ...a }, (x) => `${x.grade}|${x.missing ? "M" : x.text}`);
   }
   for (const rd of incoming.reading || []) {
-    pushUnique(base.reading, { ...rd }, (x) => `${x.grade}|${x.text}`);
+    pushUnique(base.reading, { ...rd }, (x) => `${x.grade}|${x.missing ? "M" : x.text}`);
   }
   base.meta.masked = (base.meta.masked || 0) + (incoming.meta?.masked || 0);
+  if (incoming.meta?.duplicateRows?.length) {
+    for (const d of incoming.meta.duplicateRows) addDup(d);
+  }
+  if (incoming.meta?.years?.length) {
+    base.meta.years ||= [];
+    for (const y of incoming.meta.years) if (!base.meta.years.includes(y)) base.meta.years.push(y);
+  }
   for (const w of incoming.meta?.warnings || []) {
     if (!base.meta.warnings.includes(w)) base.meta.warnings.push(w);
   }
@@ -329,12 +354,13 @@ function detectNeisContentCol(h, sheetNorm) {
 
 function analyzeNeisHeader(sheetName, rows) {
   const sheetNorm = normHdr(sheetName);
-  const maxScan = Math.min(6, rows.length);
+  const maxScan = Math.min(15, rows.length);
   for (let rIdx = 0; rIdx < maxScan; rIdx++) {
     const hdrs = rows[rIdx].map(normHdr);
     const cols = {
-      grade: -1, semester: -1, subject: -1, kind: -1, area: -1, hours: -1, hope: -1,
+      year: -1, grade: -1, semester: -1, subject: -1, kind: -1, area: -1, hours: -1, hope: -1,
       classNum: -1, classNo: -1, studentNo: -1, studentId: -1,
+      nameCol: -1, statusCol: -1,
       contents: [], piiCols: [],
     };
     let hasRosterSignal = false;
@@ -343,8 +369,13 @@ function analyzeNeisHeader(sheetName, rows) {
       if (isPiiHeader(h)) {
         cols.piiCols.push(i);
         if (/^(?:학생개인번호|개인번호|성명|이름|학생명|학생성명)$/.test(h)) hasRosterSignal = true;
+        // 성명 열은 본문 속 성명 마스킹에만 임시 사용한 뒤 즉시 폐기한다
+        if (/^(?:성명|이름|학생명|학생성명|성명한글|한글성명)$/.test(h) && cols.nameCol < 0) cols.nameCol = i;
+        // 학적변동구분은 미입력(빈칸) 판별 시 전출·자퇴 행 제외에만 임시 사용하고 저장하지 않는다
+        if (/^(?:학적변동구분|학적변동|학적상태|학적구분|변동구분)$/.test(h) && cols.statusCol < 0) cols.statusCol = i;
         return;
       }
+      if (/^학년도$/.test(h)) { cols.year = i; return; }
       if (/^(?:학년|소속학년)$/.test(h)) { cols.grade = i; return; }
       if (/^학기$/.test(h)) { cols.semester = i; return; }
       if (/^(?:과목|과목명|교과목|교과목명)$/.test(h)) { cols.subject = i; return; }
@@ -386,15 +417,39 @@ function resolveCreativeArea(raw, fallback) {
   return fallback || "자율활동";
 }
 
+const escRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const INACTIVE_STATUS_RE = /전출|자퇴|퇴학|휴학|유예|면제|제적/;
+
+// 본문에 명단 속 학생 성명이 실수로 들어갔으면 ○로 가린다 (3글자 이상은 전체 명단, 2글자는 해당 학생만 대조)
+function maskRosterNames(text, rowName, longNames) {
+  if (!text) return { text, count: 0 };
+  const targets = [];
+  if (rowName && rowName.length === 2) targets.push(rowName);
+  for (const n of longNames) targets.push(n);
+  if (!targets.length) return { text, count: 0 };
+  let out = text;
+  let count = 0;
+  for (const name of targets) {
+    const re = new RegExp(escRegex(name), "g");
+    out = out.replace(re, (m) => {
+      count++;
+      return "○".repeat(Math.min(3, m.length));
+    });
+  }
+  return { text: out, count };
+}
+
 // 나이스 일괄 업로드 엑셀/CSV인지 판별하고, 맞으면 학생 번호별 레코드 배열로 변환한다.
-// 개인정보 보호: 성명·학생개인번호·학적변동구분 등 개인정보 열은 절대 읽지 않으며,
-// 오직 숫자 기반 학생 번호(학년-반-번호 등)와 마스킹된 점검 본문만 반환한다.
+// 개인정보 보호: 성명 열은 본문 속 성명 혼입을 ○로 가리는 데만 임시 사용한 뒤 즉시 폐기하며,
+// 학생개인번호·학적변동구분 등 개인정보 열은 절대 저장·노출하지 않는다.
 export function parseNeisWorkbook(XLSX, wb, source = "neis-xlsx") {
   const byLabel = new Map();
   const anonymous = [];
   let matchedSheets = 0;
   let skippedEmpty = 0;
+  let missingCount = 0;
   let piiColumnsDropped = 0;
+  let inlineNameMasked = 0;
   const sheetKinds = new Set();
 
   for (const name of wb.SheetNames) {
@@ -408,6 +463,11 @@ export function parseNeisWorkbook(XLSX, wb, source = "neis-xlsx") {
     const { headerIdx, cols, sheetNorm } = spec;
     piiColumnsDropped += cols.piiCols.length;
     const dataRows = rows.slice(headerIdx + 1);
+
+    // 본문 속 학생 성명 마스킹용 임시 명단(3글자 이상만 전체 대조, 함수 종료 시 폐기)
+    const longNames = cols.nameCol >= 0
+      ? [...new Set(dataRows.map((row) => str(row[cols.nameCol])).filter((nm) => nm.length >= 3))].sort((a, b) => b.length - a.length)
+      : [];
 
     // 시트 전체가 단일 학년·단일 과목이면, 번호·메타가 비어 있는 보충 행(예: 행 끝에 내용만 붙여넣은 경우)에도 기본 학년·과목을 이어받는다
     const gradeVals = new Set();
@@ -430,7 +490,9 @@ export function parseNeisWorkbook(XLSX, wb, source = "neis-xlsx") {
 
     for (const row of dataRows) {
       const stats = { masked: 0 };
-      const S = (t) => scrub(str(t), stats);
+      const rowName = cols.nameCol >= 0 ? str(row[cols.nameCol]) : "";
+      const rowStatus = cols.statusCol >= 0 ? str(row[cols.statusCol]) : "";
+      const rowYear = cols.year >= 0 ? str(row[cols.year]).replace(/[^\d]/g, "") : "";
       const rowGrade = cols.grade >= 0 ? (num(row[cols.grade]) ?? defaultGrade) : defaultGrade;
       const rowSem = cols.semester >= 0 ? num(row[cols.semester]) : null;
       const rowSubj = cols.subject >= 0 ? str(row[cols.subject]) : "";
@@ -438,49 +500,6 @@ export function parseNeisWorkbook(XLSX, wb, source = "neis-xlsx") {
       const rowHours = cols.hours >= 0 ? num(row[cols.hours]) : null;
       const rowHope = cols.hope >= 0 ? opt(row[cols.hope]) : null;
       const rowArea = cols.area >= 0 ? str(row[cols.area]) : "";
-
-      const rec = emptyRecord(source);
-      let hasContent = false;
-
-      for (const c of cols.contents) {
-        const text = S(row[c.idx]);
-        if (!text) continue;
-        hasContent = true;
-        if (c.type === "seteuk") {
-          const subject = rowSubj || defaultSubject || (isPersonalSeteukSheet ? "개인별 세특" : "과목 미지정");
-          const item = { grade: rowGrade, kind: rowKind, subject, text };
-          if (rowSem != null) item.semester = rowSem;
-          rec.seteuk.push(item);
-          sheetKinds.add("세특");
-        } else if (c.type === "gifted") {
-          const baseSubj = rowSubj || defaultSubject;
-          const subject = baseSubj ? `${baseSubj} (영재·발명교육)` : "영재·발명교육";
-          const item = { grade: rowGrade, kind: "영재·발명", subject, text };
-          if (rowSem != null) item.semester = rowSem;
-          rec.seteuk.push(item);
-          sheetKinds.add("세특");
-        } else if (c.type === "creative") {
-          const area = resolveCreativeArea(rowArea, c.area);
-          rec.creative.push({ grade: rowGrade, area, hours: rowHours, hope: rowHope ? S(rowHope) : null, text });
-          sheetKinds.add(area);
-        } else if (c.type === "behavior") {
-          rec.behavior.push({ grade: rowGrade, text });
-          sheetKinds.add("행특");
-        } else if (c.type === "reading") {
-          const prefix = rowArea && !/^(?:공통|전체)$/.test(rowArea) ? `${rowArea}: ` : "";
-          rec.reading.push({ grade: rowGrade, text: `${prefix}${text}` });
-          sheetKinds.add("독서");
-        } else if (c.type === "attendance") {
-          rec.attendance.push({ grade: rowGrade, text });
-          sheetKinds.add("출결");
-        }
-      }
-
-      if (!hasContent) {
-        skippedEmpty++;
-        continue;
-      }
-      rec.meta.masked = stats.masked;
 
       // 학생 번호는 오직 학년·반/번호·반·번호·학번 열에서만 숫자로 추출 (성명·학생개인번호 미참조)
       const rawLabel = formatNeisStudentNumber({
@@ -490,6 +509,83 @@ export function parseNeisWorkbook(XLSX, wb, source = "neis-xlsx") {
         studentNo: cols.studentNo >= 0 ? row[cols.studentNo] : "",
         studentId: cols.studentId >= 0 ? row[cols.studentId] : "",
       });
+
+      const rec = emptyRecord(source);
+      if (rowYear && rowYear.length === 4) rec.meta.years = [rowYear];
+      let hasContent = false;
+
+      for (const c of cols.contents) {
+        const rawCell = String(row[c.idx] ?? "").replace(/_x000D_/g, "");
+        const trimmed = rawCell.trim();
+        if (!trimmed) continue;
+        hasContent = true;
+        const hasEdgeSpace = rawCell !== trimmed;
+        const maskedByName = maskRosterNames(trimmed, rowName, longNames);
+        const text = scrub(maskedByName.text, stats);
+        if (maskedByName.count > 0) {
+          stats.masked += maskedByName.count;
+          inlineNameMasked += maskedByName.count;
+        }
+        const extra = {};
+        if (maskedByName.count > 0) extra.piiMasked = maskedByName.count;
+        if (hasEdgeSpace) extra.hasEdgeSpace = true;
+
+        if (c.type === "seteuk") {
+          const subject = rowSubj || defaultSubject || (isPersonalSeteukSheet ? "개인별 세특" : "과목 미지정");
+          const item = { grade: rowGrade, kind: rowKind, subject, text, ...extra };
+          if (rowSem != null) item.semester = rowSem;
+          rec.seteuk.push(item);
+          sheetKinds.add("세특");
+        } else if (c.type === "gifted") {
+          const baseSubj = rowSubj || defaultSubject;
+          const subject = baseSubj ? `${baseSubj} (영재·발명교육)` : "영재·발명교육";
+          const item = { grade: rowGrade, kind: "영재·발명", subject, text, ...extra };
+          if (rowSem != null) item.semester = rowSem;
+          rec.seteuk.push(item);
+          sheetKinds.add("세특");
+        } else if (c.type === "creative") {
+          const area = resolveCreativeArea(rowArea, c.area);
+          const hopeClean = rowHope ? scrub(maskRosterNames(rowHope, rowName, longNames).text, stats) : null;
+          rec.creative.push({ grade: rowGrade, area, hours: rowHours, hope: hopeClean, text, ...extra });
+          sheetKinds.add(area);
+        } else if (c.type === "behavior") {
+          rec.behavior.push({ grade: rowGrade, text, ...extra });
+          sheetKinds.add("행특");
+        } else if (c.type === "reading") {
+          const prefix = rowArea && !/^(?:공통|전체)$/.test(rowArea) ? `${rowArea}: ` : "";
+          rec.reading.push({ grade: rowGrade, text: `${prefix}${text}`, ...extra });
+          sheetKinds.add("독서");
+        } else if (c.type === "attendance") {
+          rec.attendance.push({ grade: rowGrade, text, ...extra });
+          sheetKinds.add("출결");
+        }
+      }
+
+      if (!hasContent) {
+        // 재학 중(또는 학적상태 미기재)이며 학생 번호가 있는 행의 미입력은 확인 항목으로 포함, 전출·자퇴·빈 행은 건너뜀
+        const primary = cols.contents.find((c) => c.type !== "gifted") || cols.contents[0];
+        if (rawLabel && primary && !INACTIVE_STATUS_RE.test(rowStatus) && ["seteuk", "creative", "behavior"].includes(primary.type)) {
+          missingCount++;
+          if (primary.type === "seteuk") {
+            const subject = rowSubj || defaultSubject || (isPersonalSeteukSheet ? "개인별 세특" : "과목 미지정");
+            const item = { grade: rowGrade, kind: rowKind, subject, text: "", missing: true };
+            if (rowSem != null) item.semester = rowSem;
+            rec.seteuk.push(item);
+            sheetKinds.add("세특");
+          } else if (primary.type === "creative") {
+            const area = resolveCreativeArea(rowArea, primary.area);
+            rec.creative.push({ grade: rowGrade, area, hours: rowHours, hope: null, text: "", missing: true });
+            sheetKinds.add(area);
+          } else if (primary.type === "behavior") {
+            rec.behavior.push({ grade: rowGrade, text: "", missing: true });
+            sheetKinds.add("행특");
+          }
+        } else {
+          skippedEmpty++;
+          continue;
+        }
+      }
+      rec.meta.masked = stats.masked;
 
       if (!rawLabel) {
         anonymous.push({ rawLabel: "", noNumber: true, record: rec });
@@ -506,6 +602,8 @@ export function parseNeisWorkbook(XLSX, wb, source = "neis-xlsx") {
     mode: "neis",
     students: [...byLabel.values(), ...anonymous],
     skippedEmpty,
+    missingCount,
+    inlineNameMasked,
     piiColumnsDropped,
     sheetKinds: [...sheetKinds],
   };
