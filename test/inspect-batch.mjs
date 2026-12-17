@@ -376,4 +376,38 @@ const MockXLSX = {
   assert.ok(cls.commonPhrases.some((cp) => cp.count === 4 && cp.phrase.includes("서로 다른 음식")));
 }
 
+// 10) 교사 작성 간이 세특 엑셀(시트명 '과세특_결과물', 열: 학번 · 이름 · 과세특 · 바이트수) 파싱 & 개인정보 제외 검증
+{
+  const wb = MockXLSX.utils.book_new();
+  MockXLSX.utils.book_append_sheet(wb, MockXLSX.utils.aoa_to_sheet([
+    ["학번", "이름", "과세특", "바이트수"],
+    ["20106", "김민겸", "스마트폰 없는 하루의 개인적 일화를 소재로 영문 글쓰기를 시도하였으나, 외국인 여행자를 위한 한국 문화 안내라는 과제 목표를 충분히 반영하고 문장을 완결하는 데에는 다소 시간이 소요됨.", "763"],
+    ["20510", "박하연", "세계 문화와 영어 수업의 조별 과업에서 영국의 음식과 건축물을 주제로 선정하여 프레젠테이션 파일을 제작하는 역할을 맡았으나 수업 참여 시간이 부족하여 기본적인 영어 문화 학습 활동에만 참여함.", "323"],
+    ["20609", "문태희", "한국의 '눈치'와 영어권의 '분위기 파악(reading the room)'이라는 언어 문화적 개념을 나란히 대조하며 비언어적 맥락의 보편성과 관계 지향적 특수성을 포착함.", "1465"],
+  ]), "과세특_결과물");
+
+  const parsed = workbookToEntries(MockXLSX, wb, "xlsx");
+  assert.equal(parsed.mode, "neis");
+  assert.equal(parsed.students.length, 3);
+  assert.deepEqual(parsed.students.map((s) => s.rawLabel), ["20106", "20510", "20609"]);
+
+  // 5자리 학번(20106)에서 2학년 자동 추정 + '개인별 세특' 오탐지가 나지 않아야 함
+  assert.equal(parsed.students[0].record.seteuk[0].grade, 2);
+  assert.equal(parsed.students[0].record.seteuk[0].subject, "과목 세특");
+  assert.equal(runRules(parsed.students[0].record).filter((x) => x.category === "개인별 세특").length, 0);
+
+  // 이름 열은 어떤 출력에도 포함되지 않아야 함
+  const dump = JSON.stringify(parsed) + parsed.students.map((s) => inspectText(s.record)).join("\n");
+  for (const nm of ["김민겸", "박하연", "문태희"]) {
+    assert.ok(!dump.includes(nm), `PRIVACY LEAK: found ${nm}`);
+  }
+
+  // 규칙 점검 정상 작동 확인
+  const r20510 = runRules(parsed.students[1].record);
+  assert.ok(r20510.some((x) => x.category === "분량 적음"));
+  assert.ok(r20510.some((x) => x.category === "직선적 부정 표현"));
+  const r20609 = runRules(parsed.students[2].record);
+  assert.ok(r20609.some((x) => x.category === "영문 표기"));
+}
+
 console.log("inspect-batch test: PASS");

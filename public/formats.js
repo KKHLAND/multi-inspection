@@ -329,17 +329,21 @@ const PII_HDR_RE = /^(?:학생개인번호|개인번호|나이스번호|neis번�
 const isPiiHeader = (h) => PII_HDR_RE.test(h);
 
 function detectNeisContentCol(h, sheetNorm) {
-  if (/^(?:과목별|개인별)?세부능력(?:및)?특기사항$|^세부능력$|^세특$|^교과세특$|^개인별세특$/.test(h)) return { type: "seteuk" };
+  if (/^개인별세부능력(?:및)?특기사항$|^개인별세특$/.test(h)) return { type: "seteuk", personal: true };
+  if (/^(?:과목별)?세부능력(?:및)?특기사항$|^세부능력$|^세특(?:내용)?$|^과세특(?:내용)?$|^과목(?:별)?세특(?:내용)?$|^교과세특(?:내용)?$/.test(h)) {
+    return { type: "seteuk", personal: /개인별/.test(sheetNorm) && !/과세특|과목|교과/.test(h) };
+  }
   if (/^영재(?:및)?발명교육기록사항$|^영재교육기록사항$|^발명교육기록사항$|^영재발명기록사항$/.test(h)) return { type: "gifted" };
-  if (/^자율(?:자치)?활동(?:특기사항)?$/.test(h)) return { type: "creative", area: "자율활동" };
-  if (/^동아리활동(?:특기사항)?$/.test(h)) return { type: "creative", area: "동아리활동" };
-  if (/^진로활동(?:특기사항)?$/.test(h)) return { type: "creative", area: "진로활동" };
-  if (/^(?:창의적체험활동|창체)(?:특기사항)?$/.test(h)) return { type: "creative", area: null };
-  if (/^행동특성(?:및)?종합의견$|^행동특성$|^종합의견$|^행특$/.test(h)) return { type: "behavior" };
-  if (/^독서활동(?:상황|내용)?$|^도서명(?:저자)?$/.test(h)) return { type: "reading" };
-  if (/^출결(?:상황)?특기사항$/.test(h)) return { type: "attendance" };
-  if (/^(?:특기사항|활동내용|기록사항|내용)$/.test(h)) {
-    if (/세부능력|세특/.test(sheetNorm)) return { type: "seteuk" };
+  if (/^자율(?:자치)?활동(?:특기사항|내용)?$|^자율(?:특기사항|내용)?$/.test(h)) return { type: "creative", area: "자율활동" };
+  if (/^동아리활동(?:특기사항|내용)?$|^동아리(?:특기사항|내용)?$/.test(h)) return { type: "creative", area: "동아리활동" };
+  if (/^진로활동(?:특기사항|내용)?$|^진로(?:특기사항|내용)?$/.test(h)) return { type: "creative", area: "진로활동" };
+  if (/^(?:창의적체험활동|창체)(?:특기사항|내용)?$/.test(h)) return { type: "creative", area: null };
+  if (/^행동특성(?:및)?종합의견$|^행동특성(?:내용)?$|^종합의견(?:내용)?$|^행특(?:내용)?$/.test(h)) return { type: "behavior" };
+  if (/^독서활동(?:상황|내용)?$|^독서(?:기록|목록)?$|^도서명(?:저자)?$/.test(h)) return { type: "reading" };
+  if (/^출결(?:상황)?(?:특기사항|내용)?$/.test(h)) return { type: "attendance" };
+  if (/^(?:특기사항|활동내용|기록사항|기록|본문|결과물|내용)$/.test(h)) {
+    if (/개인별/.test(sheetNorm) && /세부능력|세특/.test(sheetNorm)) return { type: "seteuk", personal: true };
+    if (/세부능력|세특|과세특/.test(sheetNorm)) return { type: "seteuk", personal: false };
     if (/자율/.test(sheetNorm)) return { type: "creative", area: "자율활동" };
     if (/동아리/.test(sheetNorm)) return { type: "creative", area: "동아리활동" };
     if (/진로/.test(sheetNorm)) return { type: "creative", area: "진로활동" };
@@ -486,14 +490,20 @@ export function parseNeisWorkbook(XLSX, wb, source = "neis-xlsx") {
     }
     const defaultGrade = gradeVals.size === 1 ? [...gradeVals][0] : 0;
     const defaultSubject = subjectVals.size === 1 ? [...subjectVals][0] : "";
-    const isPersonalSeteukSheet = /개인별/.test(sheetNorm) || cols.subject < 0;
+
+    // 학년 열이 없을 때 4~5자리 학번(예: 20106 → 2학년, 2106 → 2학년)에서 학년을 추정한다
+    const inferGradeFromId = (label) => {
+      const m5 = String(label || "").match(/^([1-3])(?:0[1-9]|1\d|20)(?:0[1-9]|[1-4]\d)$/);
+      if (m5) return Number(m5[1]);
+      const m4 = String(label || "").match(/^([1-3])[1-9](?:0[1-9]|[1-4]\d)$/);
+      return m4 ? Number(m4[1]) : 0;
+    };
 
     for (const row of dataRows) {
       const stats = { masked: 0 };
       const rowName = cols.nameCol >= 0 ? str(row[cols.nameCol]) : "";
       const rowStatus = cols.statusCol >= 0 ? str(row[cols.statusCol]) : "";
       const rowYear = cols.year >= 0 ? str(row[cols.year]).replace(/[^\d]/g, "") : "";
-      const rowGrade = cols.grade >= 0 ? (num(row[cols.grade]) ?? defaultGrade) : defaultGrade;
       const rowSem = cols.semester >= 0 ? num(row[cols.semester]) : null;
       const rowSubj = cols.subject >= 0 ? str(row[cols.subject]) : "";
       const rowKind = cols.kind >= 0 ? (str(row[cols.kind]) || "일반") : "일반";
@@ -509,6 +519,7 @@ export function parseNeisWorkbook(XLSX, wb, source = "neis-xlsx") {
         studentNo: cols.studentNo >= 0 ? row[cols.studentNo] : "",
         studentId: cols.studentId >= 0 ? row[cols.studentId] : "",
       });
+      const rowGrade = cols.grade >= 0 ? (num(row[cols.grade]) ?? defaultGrade) : (defaultGrade || inferGradeFromId(rawLabel));
 
       const rec = emptyRecord(source);
       if (rowYear && rowYear.length === 4) rec.meta.years = [rowYear];
@@ -531,7 +542,7 @@ export function parseNeisWorkbook(XLSX, wb, source = "neis-xlsx") {
         if (hasEdgeSpace) extra.hasEdgeSpace = true;
 
         if (c.type === "seteuk") {
-          const subject = rowSubj || defaultSubject || (isPersonalSeteukSheet ? "개인별 세특" : "과목 미지정");
+          const subject = rowSubj || defaultSubject || (c.personal ? "개인별 세특" : "과목 세특");
           const item = { grade: rowGrade, kind: rowKind, subject, text, ...extra };
           if (rowSem != null) item.semester = rowSem;
           rec.seteuk.push(item);
@@ -567,7 +578,7 @@ export function parseNeisWorkbook(XLSX, wb, source = "neis-xlsx") {
         if (rawLabel && primary && !INACTIVE_STATUS_RE.test(rowStatus) && ["seteuk", "creative", "behavior"].includes(primary.type)) {
           missingCount++;
           if (primary.type === "seteuk") {
-            const subject = rowSubj || defaultSubject || (isPersonalSeteukSheet ? "개인별 세특" : "과목 미지정");
+            const subject = rowSubj || defaultSubject || (primary.personal ? "개인별 세특" : "과목 세특");
             const item = { grade: rowGrade, kind: rowKind, subject, text: "", missing: true };
             if (rowSem != null) item.semester = rowSem;
             rec.seteuk.push(item);
