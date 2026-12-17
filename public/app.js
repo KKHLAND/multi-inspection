@@ -1,6 +1,6 @@
 import * as pdfjsLib from "/vendor/pdf.min.mjs";
 import { parseSaenggibu, inspectText } from "/parser.js";
-import { runRules, runClassRules, inspectEntries, parseCustomTerms, studentByteStats, DEFAULT_TERMS, LEVELS, INSPECT_AREAS } from "/inspect-rules.js";
+import { runRules, runClassRules, inspectEntries, parseCustomTerms, studentByteStats, neisBytes, areaByteLimit, DEFAULT_TERMS, LEVELS, INSPECT_AREAS } from "/inspect-rules.js";
 import { makeOcr } from "/ocr.js";
 import { recordCount, recordToJSON, jsonToRecord, recordToMarkdown, markdownToRecord, recordToWorkbook, workbookToEntries, mergeRecords } from "/formats.js";
 import { resolveStudentId, allocateStudentLabel, toSafeFileId, compareStudentLabels, cleanManualNumber } from "/student-id.js";
@@ -766,9 +766,18 @@ function runAllRuleChecks() {
 // ---------------- AI 정밀 점검 (단일 + 다중 순차 큐) ----------------
 function dedupeAi(student, items) {
   const rules = student.inspect.rule;
+  const entries = inspectEntries(student?.record || {});
   const n = (s) => String(s || "").replace(/\s/g, "");
   const bodyNorm = n(student.inspectText);
   return items.filter((a) => {
+    // 글자 수·바이트 초과는 =LENB*2-LEN 기준 이내이면 위반이 아니므로 AI 오탐을 차단한다
+    if (/글자\s?수|바이트|분량\s?초과|500자|300자/.test(`${a.category || ""} ${a.problem || ""}`)) {
+      const lim = areaByteLimit(a.area);
+      if (lim) {
+        const matched = entries.filter((e) => e.area === a.area && (!a.grade || e.grade === a.grade) && (!a.subject || e.subject === a.subject || n(e.subject) === n(a.subject)));
+        if (matched.length && matched.every((e) => neisBytes(e.text) <= lim)) return false;
+      }
+    }
     const q = n(a.quote);
     if (!q) return false;
     // AI가 원문에 없는 구절을 임의로 지어낸 경우 제외

@@ -10,7 +10,7 @@
 export const LEVELS = ["위반", "주의", "확인"];
 export const INSPECT_AREAS = ["출결상황", "자율활동", "동아리활동", "진로활동", "세부능력및특기사항", "독서활동상황", "행동특성및종합의견", "기타"];
 
-// 2026 기준 영역별 최대 글자 수 (NEIS는 비ASCII·한글 1자 = 3바이트, ASCII = 1바이트, 줄바꿈 = 2바이트)
+// 2026 기준 영역별 최대 글자 수 (500자 = 1,500바이트, 300자 = 900바이트 / 엑셀 =LENB(셀)*2-LEN(셀) 기준)
 export const MAX_CHARS = { 자율활동: 500, 동아리활동: 500, 진로활동: 500, 세부능력및특기사항: 500, 행동특성및종합의견: 300 };
 export const COMMON_SUBJECTS = new Set(["공통국어", "공통수학", "공통영어", "통합사회", "통합과학", "한국사", "과학탐구실험"]);
 const RESEARCH_EXEMPT_SUBJECTS = new Set(["수학과제탐구", "사회문제탐구", "융합과학탐구", "과학과제연구", "사회과제연구", "윤리문제탐구"]);
@@ -208,14 +208,15 @@ export const DEFAULT_TERMS = "# 우리 학교를 알 수 있는 명칭 (학교�
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const ctx = (text, i, len, pad = 28) => (i > pad ? "…" : "") + text.slice(Math.max(0, i - pad), i + len + pad) + (i + len + pad < text.length ? "…" : "");
 
-// NEIS 바이트 계산: 줄바꿈 2B, ASCII(0~127) 1B, 한글·가운뎃점 등 비ASCII 3B
+// NEIS 분량 바이트 계산 — 엑셀 수식 =LENB(셀)*2-LEN(셀) 기준
+// (0x00~0xFF: 공백·영문·숫자·문장부호·가운뎃점(·) 등 LENB=1 → 1바이트, 한글 등 2바이트 문자 LENB=2 → 3바이트)
+// 이 계산으로 한도(500자=1,500바이트, 행특 300자=900바이트) 이내이면 문자 수가 500자를 넘더라도 위반이 아니다.
 export function neisBytes(s) {
   const t = String(s || "").replace(/\r\n/g, "\n");
   let n = 0;
   for (const ch of t) {
-    if (ch === "\n") n += 2;
-    else if (ch.charCodeAt(0) < 128) n += 1;
-    else n += 3;
+    const lenb = ch.charCodeAt(0) <= 0xff ? 1 : 2;
+    n += lenb * 2 - 1;
   }
   return n;
 }

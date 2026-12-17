@@ -339,8 +339,21 @@ const MockXLSX = {
   assert.ok(rc.some((x) => x.category === "공통과목 글자 수 초과" && x.level === "위반"));
   assert.ok(!rc.some((x) => x.category === "소논문·연구보고서"), "윤리문제 탐구 should be exempt from 소논문·연구보고서");
 
-  // NEIS 바이트 계산: 가운뎃점(·)은 안전하게 3바이트, ASCII는 1바이트
-  assert.equal(neisBytes("가·a\n"), 3 + 3 + 1 + 2);
+  // 엑셀 =LENB(셀)*2-LEN(셀) 기준 바이트 계산 검증 (한글 3B, 영문·공백·가운뎃점·줄바꿈 1B)
+  assert.equal(neisBytes("가·a \n"), 3 + 1 + 1 + 1 + 1);
+  // 공백 포함 500자를 넘더라도 =LENB*2-LEN 기준 1,500바이트 이내면 위반 아님, 1,501바이트부터 위반
+  const exactly1500 = "가나다 ".repeat(150); // 600자(공백 포함), (3*3+1)*150 = 1,500바이트
+  assert.equal(exactly1500.length, 600);
+  assert.equal(neisBytes(exactly1500), 1500);
+  const rec1500 = {
+    creative: [], grades: [], behavior: [], attendance: [], reading: [],
+    seteuk: [{ grade: 2, kind: "일반", subject: "세계 문화와 영어", text: exactly1500 }],
+    meta: { pages: 0, masked: 0, warnings: [], source: "neis-xlsx" },
+  };
+  assert.equal(runRules(rec1500).filter((x) => x.category === "글자 수").length, 0);
+  const rec1501 = { ...rec1500, seteuk: [{ grade: 2, kind: "일반", subject: "세계 문화와 영어", text: exactly1500 + "." }] };
+  assert.equal(neisBytes(rec1501.seteuk[0].text), 1501);
+  assert.ok(runRules(rec1501).some((x) => x.category === "글자 수" && x.level === "위반"));
   const stats = studentByteStats(commonRec);
   assert.ok(stats && stats.maxBytes > 800 && stats.maxLimit === 1500);
 }
