@@ -191,7 +191,8 @@
         <label for="geminiModel">사용할 모델</label>
         <div class="key-row">
           <select id="geminiModel">
-            <option value="auto-flash">최신 Flash 자동 선택 (권장)</option>
+            <option value="gemini-helium">gemini-helium (기본)</option>
+            <option value="auto-flash">최신 Flash 자동 선택 (auto-flash)</option>
             <option value="__custom__">직접 입력 (모델 ID 직접 지정)…</option>
           </select>
           <button class="btn-ghost" type="button" id="geminiModelsBtn" title="이 키로 쓸 수 있는 최신 Gemini 모델 목록 실시간 불러오기" style="width:auto;padding:0 12px"><span data-icon="refresh"></span>목록</button>
@@ -199,7 +200,7 @@
         <div class="custom-model-row" id="customModelRow" hidden>
           <input id="customModelInput" type="text" placeholder="모델 ID 직접 입력 (예: gemini-helium, gemini-3.8-flash)" autocomplete="off" spellcheck="false" />
         </div>
-        <small class="key-fmt" id="modelFmt">기본값은 ‘최신 Flash 자동 선택’입니다. 설정 창을 열거나 연결 테스트 시 최신 모델 목록을 실시간 조회합니다.</small>
+        <small class="key-fmt" id="modelFmt">기본 모델은 gemini-helium입니다. 설정 창을 열거나 연결 테스트 시 최신 모델 목록을 실시간 조회합니다.</small>
       </div>
       <div class="remember">
         <label><input type="radio" name="keep" value="local" checked /> 이 브라우저에 기억</label>
@@ -221,7 +222,7 @@
           <li><b>요금 · 다중 점검</b> — 여러 명을 연속 점검할 때는 무료 등급의 분당·일일 한도(429)에 걸릴 수 있습니다. 한 학급(20~35명)을 안정적으로 점검하려면 <a href="https://ai.google.dev/gemini-api/docs/billing" target="_blank" rel="noopener noreferrer">결제(유료) 등급</a> 키를 권장합니다.</li>
           <li><b>학생 자료</b> — 무료 등급은 입력이 Google 서비스 개선에 쓰일 수 있습니다. 실제 학생 생기부에는 결제(유료) 등급 키를 권장합니다.</li>
           <li><b>키 보관</b> — 키는 이 브라우저에만 저장되고, 요청할 때 이 앱의 서버를 거쳐 Google로만 전달됩니다. 서버는 키를 저장하지 않고 그 요청에만 씁니다. 공용 PC에서는 ‘이번 탭에서만 사용’을 고르거나, 다 쓴 뒤 ‘저장된 키 삭제’를 누르세요.</li>
-          <li><b>모델</b> — 기본값은 <code>auto-flash</code>(최신 Flash 자동 선택)로 저장되어 새 Flash 모델이 나와도 자동으로 최신 모델에 연결됩니다. 설정 창을 열거나 연결 테스트를 하면 이 키로 쓸 수 있는 최신 Gemini 모델 목록을 실시간 조회하며, <b>직접 입력</b>으로 새 모델 ID를 바로 입력해 테스트·사용할 수 있습니다.</li>
+          <li><b>모델</b> — 기본 모델은 <code>gemini-helium</code>입니다. 설정 창을 열거나 연결 테스트를 하면 이 키로 쓸 수 있는 최신 Gemini 모델 목록을 실시간 조회하며, <b>최신 Flash 자동 선택(auto-flash)</b>이나 <b>직접 입력</b>으로 새 모델도 바로 테스트·사용할 수 있습니다.</li>
           <li><b>키가 거부되면</b> — 키가 올바른데도 ‘권한 없음’·‘프로젝트 접근 차단(403)’이 뜨면 학교·회사 계정 제한일 가능성이 큽니다. 학교 계정이 아닌 <b>개인 Google 계정</b>으로 새 키를 만들어 보세요.</li>
         </ul>
       </details>

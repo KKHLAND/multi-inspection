@@ -162,11 +162,11 @@ function classCounts() {
 }
 
 // ---------------- API 설정 (Google Gemini) ----------------
-const STORE = { key: "gemini_api_key", model: "gemini_model", migrated: "gemini_model_alias_v1" };
+const STORE = { key: "gemini_api_key", model: "gemini_model", migrated: "gemini_model_default_helium_v1" };
 const AUTO_FLASH = "auto-flash";
 const CUSTOM_OPT = "__custom__";
-const DEFAULT_MODEL = AUTO_FLASH;
-const LEGACY_DEFAULT_MODELS = new Set(["gemini-4-hydrogen"]);
+const DEFAULT_MODEL = "gemini-helium";
+const LEGACY_DEFAULT_MODELS = new Set(["gemini-4-hydrogen", AUTO_FLASH]);
 const server = {
   key: false,
   model: DEFAULT_MODEL,
@@ -181,11 +181,11 @@ let modelsReqSeq = 0;
 const lget = (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
 const lset = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} };
 
-// 기존 버전에서 구 기본 모델명이 고정 저장되어 있던 브라우저를 'auto-flash' 별칭으로 1회 전환
+// 이전 기본값(gemini-4-hydrogen·auto-flash)이 저장되어 있던 브라우저를 기본 모델(gemini-helium)로 1회 전환
 try {
   if (!lget(STORE.migrated)) {
     const saved = lget(STORE.model);
-    if (!saved || LEGACY_DEFAULT_MODELS.has(saved)) lset(STORE.model, AUTO_FLASH);
+    if (!saved || LEGACY_DEFAULT_MODELS.has(saved)) lset(STORE.model, DEFAULT_MODEL);
     lset(STORE.migrated, "1");
   }
 } catch {}
@@ -196,12 +196,12 @@ const isValidModelId = (v) => /^[\w.\-:/@]{1,100}$/.test(v);
 function getKey() {
   try { return sessionStorage.getItem(STORE.key) || localStorage.getItem(STORE.key) || ""; } catch { return ""; }
 }
-function getModel() { return lget(STORE.model) || AUTO_FLASH; }
+function getModel() { return lget(STORE.model) || DEFAULT_MODEL; }
 function saveModel(m) {
   const clean = cleanModelId(m);
-  lset(STORE.model, clean || AUTO_FLASH);
+  lset(STORE.model, clean || DEFAULT_MODEL);
 }
-function resolvedFlashName() { return server.latestFlash || server.defaultFlash || "gemini-helium"; }
+function resolvedFlashName() { return server.latestFlash || server.defaultFlash || DEFAULT_MODEL; }
 function modelLabel(m = getModel()) {
   return m === AUTO_FLASH ? `최신 Flash 자동 (${resolvedFlashName()})` : m;
 }
@@ -254,11 +254,11 @@ function syncCustomRow(focus = false) {
 
 function modelInput() {
   if ($("#geminiModel").value === CUSTOM_OPT) return cleanModelId($("#customModelInput").value);
-  return $("#geminiModel").value || AUTO_FLASH;
+  return $("#geminiModel").value || DEFAULT_MODEL;
 }
 
 function validateModelSelection() {
-  if ($("#geminiModel").value !== CUSTOM_OPT) return { ok: true, model: $("#geminiModel").value || AUTO_FLASH };
+  if ($("#geminiModel").value !== CUSTOM_OPT) return { ok: true, model: $("#geminiModel").value || DEFAULT_MODEL };
   const raw = cleanModelId($("#customModelInput").value);
   if (!raw) {
     showTest("bad", "직접 입력할 모델 ID를 입력하세요.", "예: gemini-helium, gemini-3.8-flash, gemini-2.5-pro");
@@ -279,12 +279,13 @@ function fillModels(list, opts = {}) {
   const curCustom = opts.preserveCustom && sel.value === CUSTOM_OPT;
   const target = opts.selected ?? (curCustom ? CUSTOM_OPT : (sel.value || getModel()));
   const base = list?.length ? list : (server.liveModels.length ? server.liveModels : server.models);
-  const items = [...new Set(base.filter((m) => m && m !== AUTO_FLASH && m !== CUSTOM_OPT))];
+  const items = [...new Set(base.filter((m) => m && m !== DEFAULT_MODEL && m !== AUTO_FLASH && m !== CUSTOM_OPT))];
   const groupLabel = server.modelsLoaded
     ? `실시간 조회된 Gemini 모델 (${items.length}개)`
     : "기본 예비 모델 (키 입력 시 실시간 조회)";
-  const autoText = `최신 Flash 자동 선택 — 현재 ${resolvedFlashName()} (권장)`;
+  const autoText = `최신 Flash 자동 선택 — 현재 ${resolvedFlashName()}`;
   sel.innerHTML = [
+    `<option value="${DEFAULT_MODEL}">${esc(DEFAULT_MODEL)} (기본)</option>`,
     `<option value="${AUTO_FLASH}">${esc(autoText)}</option>`,
     `<option value="${CUSTOM_OPT}">직접 입력 (모델 ID 직접 지정)…</option>`,
     items.length ? `<optgroup label="${esc(groupLabel)}">${items.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")}</optgroup>` : "",
@@ -292,13 +293,13 @@ function fillModels(list, opts = {}) {
 
   if (target === CUSTOM_OPT) {
     sel.value = CUSTOM_OPT;
-  } else if (target === AUTO_FLASH || items.includes(target)) {
+  } else if (target === DEFAULT_MODEL || target === AUTO_FLASH || items.includes(target)) {
     sel.value = target;
   } else if (target) {
     sel.value = CUSTOM_OPT;
     $("#customModelInput").value = target;
   } else {
-    sel.value = AUTO_FLASH;
+    sel.value = DEFAULT_MODEL;
   }
   syncCustomRow(false);
 }
@@ -361,7 +362,7 @@ function openKeyDialog() {
   } else {
     const fmt = $("#modelFmt");
     fmt.className = "key-fmt";
-    fmt.textContent = "기본값은 ‘최신 Flash 자동 선택’입니다. 키를 입력하고 연결 테스트를 하면 최신 모델 목록을 실시간 조회합니다.";
+    fmt.textContent = "기본 모델은 gemini-helium입니다. 키를 입력하고 연결 테스트를 하면 최신 모델 목록을 실시간 조회합니다.";
   }
   setTimeout(() => $("#keyInput").focus(), 50);
 }

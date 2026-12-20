@@ -14,12 +14,13 @@ import {
   buildCandidateOrder,
 } from "../lib/models.mjs";
 
-// 1. 기본값은 별칭 'auto-flash'이고 현재 예비 최신 Flash는 gemini-helium
-assert.equal(DEFAULT_MODEL, AUTO_FLASH);
+// 1. 기본 모델은 gemini-helium이고, auto-flash 별칭도 함께 지원
+assert.equal(DEFAULT_MODEL, "gemini-helium");
 assert.equal(CURRENT_FLASH_MODEL, "gemini-helium");
 assert.equal(isAutoFlash("auto-flash"), true);
-assert.equal(isAutoFlash(""), true);
+assert.equal(isAutoFlash(""), false);
 assert.equal(isAutoFlash("gemini-helium"), false);
+assert.equal(buildCandidateOrder({ pref: "", flashModels: ["gemini-5-flash"], fallback: FALLBACK_MODELS })[0], "gemini-helium");
 
 // 2. 모델 ID 정규화 (models/ 접두사 정리 및 공백/잘못된 문자 거부)
 assert.equal(normalizeModelId("  models/gemini-helium  "), "gemini-helium");
