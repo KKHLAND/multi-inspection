@@ -384,6 +384,9 @@ mark { background: color-mix(in srgb, var(--warn) 30%, transparent); color: inhe
 .dlg-key { max-width: 600px; max-height: calc(100vh - 32px); overflow-y: auto; }
 .dlg-key .key-field { margin-bottom: 12px; }
 .model-field select { flex: 1; min-width: 0; }
+.custom-model-row { margin-top: 6px; display: flex; }
+.custom-model-row[hidden] { display: none; }
+.custom-model-row input { flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; }
 .key-guide { margin-bottom: 14px; font-size: 13.5px; }
 .key-guide summary { cursor: pointer; font-weight: 650; color: var(--accent-text); margin-bottom: 10px; }
 .dlg-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
