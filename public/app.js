@@ -162,17 +162,49 @@ function classCounts() {
 }
 
 // ---------------- API 설정 (Google Gemini) ----------------
-const STORE = { key: "gemini_api_key", model: "gemini_model" };
-const DEFAULT_MODEL = "gemini-4-hydrogen";
-const server = { key: false, model: DEFAULT_MODEL, models: [DEFAULT_MODEL] };
+const STORE = { key: "gemini_api_key", model: "gemini_model", migrated: "gemini_model_alias_v1" };
+const AUTO_FLASH = "auto-flash";
+const CUSTOM_OPT = "__custom__";
+const DEFAULT_MODEL = AUTO_FLASH;
+const LEGACY_DEFAULT_MODELS = new Set(["gemini-4-hydrogen"]);
+const server = {
+  key: false,
+  model: DEFAULT_MODEL,
+  defaultFlash: "gemini-helium",
+  models: [],
+  liveModels: [],
+  latestFlash: "",
+  modelsLoaded: false,
+};
 let keyState = "none"; // none | unknown | ok | bad
+let modelsReqSeq = 0;
 const lget = (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
 const lset = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} };
+
+// 기존 버전에서 구 기본 모델명이 고정 저장되어 있던 브라우저를 'auto-flash' 별칭으로 1회 전환
+try {
+  if (!lget(STORE.migrated)) {
+    const saved = lget(STORE.model);
+    if (!saved || LEGACY_DEFAULT_MODELS.has(saved)) lset(STORE.model, AUTO_FLASH);
+    lset(STORE.migrated, "1");
+  }
+} catch {}
+
+const cleanModelId = (v) => String(v || "").trim().replace(/^models\//i, "");
+const isValidModelId = (v) => /^[\w.\-:/@]{1,100}$/.test(v);
 
 function getKey() {
   try { return sessionStorage.getItem(STORE.key) || localStorage.getItem(STORE.key) || ""; } catch { return ""; }
 }
-function getModel() { return lget(STORE.model) || server.model; }
+function getModel() { return lget(STORE.model) || AUTO_FLASH; }
+function saveModel(m) {
+  const clean = cleanModelId(m);
+  lset(STORE.model, clean || AUTO_FLASH);
+}
+function resolvedFlashName() { return server.latestFlash || server.defaultFlash || "gemini-helium"; }
+function modelLabel(m = getModel()) {
+  return m === AUTO_FLASH ? `최신 Flash 자동 (${resolvedFlashName()})` : m;
+}
 function storeKey(k, keep) {
   try {
     localStorage.removeItem(STORE.key); sessionStorage.removeItem(STORE.key);
@@ -194,7 +226,7 @@ function setKeyState(s) {
   dot.className = "kdot" + (s === "ok" ? " ok" : s === "unknown" ? " wait" : "");
   label.textContent = s === "none" ? "API 설정" : s === "bad" ? "Gemini 키 확인 필요" : "Gemini 사용 중";
   $("#keyBtn").dataset.prov = s === "none" ? "" : "gemini";
-  const m = getModel();
+  const m = modelLabel();
   $("#keyBtn").title = s === "ok" ? `Gemini 연결 정상 · 모델 ${m} · 클릭해서 API 설정 변경` : "API 설정 (Google Gemini)";
   syncBatchBtn();
 }
@@ -214,26 +246,93 @@ function showTest(kind, title, sub) {
   box.innerHTML = `${kind === "run" ? '<span class="spin"></span>' : icon(kind === "ok" ? "check" : "alert")}<div><b>${title}</b>${sub ? `<p>${sub}</p>` : ""}</div>`;
 }
 
-const modelInput = () => $("#geminiModel").value || DEFAULT_MODEL;
+function syncCustomRow(focus = false) {
+  const isCustom = $("#geminiModel").value === CUSTOM_OPT;
+  $("#customModelRow").hidden = !isCustom;
+  if (isCustom && focus) setTimeout(() => $("#customModelInput").focus(), 0);
+}
 
-function fillModels(list, selected = getModel()) {
-  const all = [...new Set([DEFAULT_MODEL, ...server.models, ...list, selected].filter(Boolean))];
-  $("#geminiModel").innerHTML = all.map((m) => `<option value="${esc(m)}">${esc(m)}${m === DEFAULT_MODEL ? " (기본)" : ""}</option>`).join("");
-  $("#geminiModel").value = selected;
+function modelInput() {
+  if ($("#geminiModel").value === CUSTOM_OPT) return cleanModelId($("#customModelInput").value);
+  return $("#geminiModel").value || AUTO_FLASH;
+}
+
+function validateModelSelection() {
+  if ($("#geminiModel").value !== CUSTOM_OPT) return { ok: true, model: $("#geminiModel").value || AUTO_FLASH };
+  const raw = cleanModelId($("#customModelInput").value);
+  if (!raw) {
+    showTest("bad", "직접 입력할 모델 ID를 입력하세요.", "예: gemini-helium, gemini-3.8-flash, gemini-2.5-pro");
+    $("#customModelInput").focus();
+    return { ok: false, model: "" };
+  }
+  if (!isValidModelId(raw)) {
+    showTest("bad", "모델 ID 형식이 올바르지 않습니다.", "공백 없이 영문·숫자·하이픈(-)·점(.) 등으로 입력하세요. (예: gemini-helium)");
+    $("#customModelInput").focus();
+    return { ok: false, model: "" };
+  }
+  $("#customModelInput").value = raw;
+  return { ok: true, model: raw };
+}
+
+function fillModels(list, opts = {}) {
+  const sel = $("#geminiModel");
+  const curCustom = opts.preserveCustom && sel.value === CUSTOM_OPT;
+  const target = opts.selected ?? (curCustom ? CUSTOM_OPT : (sel.value || getModel()));
+  const base = list?.length ? list : (server.liveModels.length ? server.liveModels : server.models);
+  const items = [...new Set(base.filter((m) => m && m !== AUTO_FLASH && m !== CUSTOM_OPT))];
+  const groupLabel = server.modelsLoaded
+    ? `실시간 조회된 Gemini 모델 (${items.length}개)`
+    : "기본 예비 모델 (키 입력 시 실시간 조회)";
+  const autoText = `최신 Flash 자동 선택 — 현재 ${resolvedFlashName()} (권장)`;
+  sel.innerHTML = [
+    `<option value="${AUTO_FLASH}">${esc(autoText)}</option>`,
+    `<option value="${CUSTOM_OPT}">직접 입력 (모델 ID 직접 지정)…</option>`,
+    items.length ? `<optgroup label="${esc(groupLabel)}">${items.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")}</optgroup>` : "",
+  ].join("");
+
+  if (target === CUSTOM_OPT) {
+    sel.value = CUSTOM_OPT;
+  } else if (target === AUTO_FLASH || items.includes(target)) {
+    sel.value = target;
+  } else if (target) {
+    sel.value = CUSTOM_OPT;
+    $("#customModelInput").value = target;
+  } else {
+    sel.value = AUTO_FLASH;
+  }
+  syncCustomRow(false);
+}
+
+function applyLiveModels(models, latestFlash, opts = {}) {
+  if (latestFlash) server.latestFlash = latestFlash;
+  if (Array.isArray(models) && models.length) {
+    server.liveModels = models;
+    server.modelsLoaded = true;
+  }
+  fillModels(server.liveModels, opts);
 }
 
 async function testKey(k, model) {
-  showTest("run", "연결 테스트 중…", "Gemini에 짧은 요청을 보내 키와 모델을 확인합니다.");
+  showTest("run", "연결 테스트 중…", "실시간 모델 목록 조회 및 Gemini 연결을 확인합니다.");
   try {
     const res = await fetch("/api/test-key", { method: "POST", headers: { "Content-Type": "application/json", ...(k ? {} : authHeaders()) }, body: JSON.stringify({ key: k, model }) });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(d.error || `연결 실패 (${res.status})`);
-    const fell = d.model && d.model !== model ? ` · <span style="color:var(--warn,#b45309)">${esc(model)} 대신 사용</span>` : "";
-    showTest("ok", "연결 성공! 바로 사용할 수 있습니다.", `Gemini · 모델 <b style="display:inline">${esc(d.modelVersion || d.model)}</b>${fell} · 응답 ${(d.ms / 1000).toFixed(1)}초${d.source === "server" ? " · 서버(.env) 키 사용" : ""}`);
+    const hasLive = Array.isArray(d.models) && d.models.length > 0;
+    applyLiveModels(d.models, d.latestFlash || (d.auto ? d.model : ""), { preserveCustom: true });
+    if (hasLive) {
+      const fmt = $("#modelFmt");
+      fmt.className = "key-fmt ok";
+      fmt.textContent = `✓ 이 키로 쓸 수 있는 최신 Gemini 모델 ${d.models.length}개를 실시간 불러왔습니다. (최신 Flash: ${resolvedFlashName()})`;
+    }
+    const usedText = d.auto || model === AUTO_FLASH
+      ? `최신 Flash 자동 선택 → <b style="display:inline">${esc(d.modelVersion || d.model)}</b>`
+      : `모델 <b style="display:inline">${esc(d.modelVersion || d.model)}</b>${d.fellBack ? ` · <span style="color:var(--warn,#b45309)">${esc(model)} 대신 사용${d.fallbackStatus ? ` (${d.fallbackStatus})` : ""}</span>` : ""}`;
+    showTest("ok", "연결 성공! 바로 사용할 수 있습니다.", `Gemini · ${usedText} · 응답 ${(d.ms / 1000).toFixed(1)}초${d.source === "server" ? " · 서버(.env) 키 사용" : ""}`);
     return true;
   } catch (e) {
     const tip = /한도/.test(e.message) ? "무료 등급 한도일 수 있습니다. 1분 뒤 다시 시도하거나 결제를 연결하세요."
-      : /모델을 찾지 못했/.test(e.message) ? "‘목록’ 버튼으로 이 키에서 쓸 수 있는 모델을 불러와 골라 보세요."
+      : /모델을 찾지 못했/.test(e.message) ? "‘목록’ 버튼으로 실시간 모델을 불러오거나, ‘직접 입력’에서 모델 ID를 확인해 보세요."
       : /접근을 차단/.test(e.message) ? "학교 계정이 아닌 개인 Google 계정(시크릿 창에서 로그인 권장)으로 새 키를 만들어 시도해 보세요."
       : /권한이 없습니다/.test(e.message) ? "학교 계정이 아닌 개인 Google 계정으로 새 키를 만들어 시도해 보세요."
       : /키가 올바르지/.test(e.message) ? "AI Studio에서 키를 다시 복사해 붙여넣어 보세요."
@@ -247,16 +346,23 @@ function openKeyDialog() {
   const dlg = $("#keyDlg");
   $("#keyInput").value = getKey();
   $("#keyInput").type = "password";
-  fillModels([], getModel());
+  fillModels([], { selected: getModel() });
   $("#geminiGuide").open = !getKey() && !server.key;
   $("#testBox").hidden = true;
   let keep = "local";
   try { if (sessionStorage.getItem(STORE.key)) keep = "session"; } catch {}
   $$('input[name="keep"]', dlg).forEach((r) => (r.checked = r.value === keep));
-  if (keyState === "ok") showTest("ok", "현재 Gemini로 연결되어 있습니다.", getKey() ? `저장된 키 ${esc(maskKey(getKey()))} · 모델 ${esc(getModel())}` : "서버(.env) 키 사용 중");
+  if (keyState === "ok") showTest("ok", "현재 Gemini로 연결되어 있습니다.", getKey() ? `저장된 키 ${esc(maskKey(getKey()))} · 모델 ${esc(modelLabel())}` : `서버(.env) 키 사용 중 · 모델 ${esc(modelLabel())}`);
   else if (!getKey() && server.key) showTest("ok", "서버(.env)에 키가 설정되어 있습니다.", "따로 입력하지 않아도 됩니다. 다른 키를 쓰려면 아래에 입력하세요.");
   updateFmt();
   if (!dlg.open) dlg.showModal();
+  if (getKey() || server.key) {
+    loadGeminiModels({ auto: true });
+  } else {
+    const fmt = $("#modelFmt");
+    fmt.className = "key-fmt";
+    fmt.textContent = "기본값은 ‘최신 Flash 자동 선택’입니다. 키를 입력하고 연결 테스트를 하면 최신 모델 목록을 실시간 조회합니다.";
+  }
   setTimeout(() => $("#keyInput").focus(), 50);
 }
 function updateFmt() {
@@ -266,25 +372,38 @@ function updateFmt() {
   el.innerHTML = msg;
 }
 
-async function loadGeminiModels() {
+async function loadGeminiModels({ auto = false } = {}) {
   const k = $("#keyInput").value.trim();
   const fmt = $("#modelFmt");
-  if (!k && !server.key) { fmt.className = "key-fmt warn"; fmt.textContent = "Gemini 키를 먼저 붙여넣으세요."; return; }
-  fmt.className = "key-fmt"; fmt.textContent = "모델 목록을 불러오는 중…";
+  if (!k && !server.key) {
+    if (!auto) { fmt.className = "key-fmt warn"; fmt.textContent = "Gemini 키를 먼저 붙여넣으세요."; }
+    return;
+  }
+  const seq = ++modelsReqSeq;
+  fmt.className = "key-fmt";
+  fmt.textContent = "최신 Gemini 모델 목록을 실시간 조회하는 중…";
   try {
     const res = await fetch("/api/gemini-models", { method: "POST", headers: { "Content-Type": "application/json", ...(k ? {} : authHeaders()) }, body: JSON.stringify({ key: k }) });
     const d = await res.json().catch(() => ({}));
+    if (seq !== modelsReqSeq) return;
     if (!res.ok) throw new Error(d.error || `불러오기 실패 (${res.status})`);
-    fillModels(d.models || [], $("#geminiModel").value);
-    fmt.className = "key-fmt ok"; fmt.textContent = `✓ 이 키로 쓸 수 있는 Gemini 모델 ${d.models?.length || 0}개를 불러왔습니다.`;
+    applyLiveModels(d.models || [], d.latestFlash || "", { preserveCustom: true });
+    setKeyState(keyState);
+    fmt.className = "key-fmt ok";
+    fmt.textContent = `✓ 이 키로 쓸 수 있는 최신 Gemini 모델 ${d.models?.length || 0}개를 불러왔습니다. (최신 Flash: ${resolvedFlashName()})`;
   } catch (e) {
-    fmt.className = "key-fmt warn"; fmt.textContent = `목록을 불러오지 못했습니다. 기본 목록에서 고르세요. (${e.message.slice(0, 120)})`;
+    if (seq !== modelsReqSeq) return;
+    fmt.className = "key-fmt warn";
+    fmt.textContent = auto
+      ? `실시간 목록을 불러오지 못했습니다. 기본 자동 선택 또는 ‘직접 입력’을 사용할 수 있습니다.`
+      : `목록을 불러오지 못했습니다. 기본 자동 선택 또는 ‘직접 입력’을 사용하세요. (${e.message.slice(0, 120)})`;
   }
 }
 
 function initKeyDialog() {
   $("#keyBtn").onclick = () => openKeyDialog();
   const input = $("#keyInput");
+  const customInput = $("#customModelInput");
   input.oninput = updateFmt;
   input.addEventListener("paste", () => setTimeout(() => { input.value = input.value.trim(); updateFmt(); }, 0));
   input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#keySave").click(); } };
@@ -293,20 +412,56 @@ function initKeyDialog() {
     el.type = el.type === "password" ? "text" : "password";
     btn.innerHTML = icon(el.type === "password" ? "eye" : "lock");
   }));
-  $("#geminiModel").onchange = () => { if (hasAnyKey()) { lset(STORE.model, modelInput() === DEFAULT_MODEL ? "" : modelInput()); setKeyState(keyState); } };
-  $("#geminiModelsBtn").onclick = loadGeminiModels;
+  $("#geminiModel").onchange = () => {
+    const val = $("#geminiModel").value;
+    syncCustomRow(true);
+    if (val === CUSTOM_OPT) {
+      const fmt = $("#modelFmt");
+      fmt.className = "key-fmt";
+      fmt.textContent = "Google에서 새로 공개된 모델 ID를 바로 입력해 연결 테스트·사용할 수 있습니다.";
+      return;
+    }
+    if (hasAnyKey()) { saveModel(val); setKeyState(keyState); }
+  };
+  customInput.oninput = () => {
+    const raw = cleanModelId(customInput.value);
+    const fmt = $("#modelFmt");
+    if (!raw) {
+      fmt.className = "key-fmt";
+      fmt.textContent = "모델 ID를 입력하세요. (예: gemini-helium, gemini-3.8-flash)";
+    } else if (!isValidModelId(raw)) {
+      fmt.className = "key-fmt warn";
+      fmt.textContent = "공백 없이 영문·숫자·하이픈(-)·점(.) 등으로 입력하세요.";
+    } else {
+      fmt.className = "key-fmt ok";
+      fmt.textContent = `✓ 직접 입력 모델: ${raw} (연결 테스트로 바로 확인할 수 있습니다.)`;
+    }
+  };
+  customInput.onchange = () => {
+    const raw = cleanModelId(customInput.value);
+    if (raw && isValidModelId(raw)) {
+      customInput.value = raw;
+      if (hasAnyKey()) { saveModel(raw); setKeyState(keyState); }
+    }
+  };
+  customInput.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#keySave").click(); } };
+  $("#geminiModelsBtn").onclick = () => loadGeminiModels({ auto: false });
   $("#keyTest").onclick = async () => {
     const k = input.value.trim();
     if (!k && !server.key) { showTest("bad", "키를 먼저 붙여넣으세요.", "‘Gemini 키 발급 방법’을 따라 AI Studio에서 키를 만들 수 있습니다."); return input.focus(); }
+    const sel = validateModelSelection();
+    if (!sel.ok) return;
     $("#keyTest").disabled = true;
-    await testKey(k, modelInput());
+    await testKey(k, sel.model);
     $("#keyTest").disabled = false;
   };
   $("#keySave").onclick = async () => {
-    const k = input.value.trim(), model = modelInput();
-    const saveModel = () => lset(STORE.model, model === DEFAULT_MODEL ? "" : model);
+    const k = input.value.trim();
+    const sel = validateModelSelection();
+    if (!sel.ok) return;
+    const model = sel.model;
     if (!k) {
-      if (server.key) { storeKey(""); saveModel(); $("#keyDlg").close(); setKeyState("unknown"); silentKeyCheck(); return toast("서버(.env)의 Gemini 키를 사용합니다."); }
+      if (server.key) { storeKey(""); saveModel(model); $("#keyDlg").close(); setKeyState("unknown"); silentKeyCheck(); return toast("서버(.env)의 Gemini 키를 사용합니다."); }
       showTest("bad", "키를 먼저 붙여넣으세요.", "");
       return input.focus();
     }
@@ -316,16 +471,20 @@ function initKeyDialog() {
     btn.disabled = false; btn.textContent = "테스트 후 저장";
     if (!ok) return;
     storeKey(k, $('input[name="keep"]:checked').value);
-    saveModel();
+    saveModel(model);
     setKeyState("ok");
     setTimeout(() => $("#keyDlg").close(), 700);
-    toast(`Gemini 키를 저장했습니다. 이제 ${model}(으)로 AI 정밀 점검을 시작할 수 있어요.`);
+    toast(`Gemini 키를 저장했습니다. 이제 ${modelLabel(model)}(으)로 AI 정밀 점검을 시작할 수 있어요.`);
   };
   $("#keyClear").onclick = () => {
     if (!getKey() && !input.value) return toast("저장된 키가 없습니다.");
     if (!confirm("이 브라우저에 저장된 Gemini API 키를 삭제할까요?")) return;
     storeKey("");
     input.value = "";
+    server.liveModels = [];
+    server.latestFlash = "";
+    server.modelsLoaded = false;
+    fillModels([], { selected: getModel() });
     updateFmt();
     $("#testBox").hidden = true;
     setKeyState(hasAnyKey() ? "unknown" : "none");
@@ -338,7 +497,13 @@ async function silentKeyCheck() {
   setKeyState("unknown");
   try {
     const res = await fetch("/api/test-key", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: "{}" });
-    setKeyState(res.ok ? "ok" : "bad");
+    const d = await res.json().catch(() => ({}));
+    if (res.ok) {
+      applyLiveModels(d.models, d.latestFlash || (d.auto ? d.model : ""), { preserveCustom: true });
+      setKeyState("ok");
+    } else {
+      setKeyState("bad");
+    }
   } catch { setKeyState("unknown"); }
 }
 
@@ -685,7 +850,7 @@ function syncBatchBtn() {
   const h = $("#inspectHint");
   if (h) {
     h.innerHTML = hasAnyKey()
-      ? `규칙 점검은 즉시 끝납니다. AI 정밀 점검은 학생별로 순차 진행됩니다. <span style="color:var(--text-3)">(Gemini · ${esc(getModel())})</span>`
+      ? `규칙 점검은 즉시 끝납니다. AI 정밀 점검은 학생별로 순차 진행됩니다. <span style="color:var(--text-3)">(Gemini · ${esc(modelLabel())})</span>`
       : `규칙 점검은 키 없이 됩니다. AI 정밀 점검은 <a href="#" id="hintKey">API 키 설정</a> 후 사용하세요.`;
     $("#hintKey")?.addEventListener("click", (e) => { e.preventDefault(); openKeyDialog(); });
   }
@@ -1884,8 +2049,9 @@ async function init() {
     const h = await fetch("/api/health").then((r) => r.json());
     server.key = !!h.keyConfigured;
     if (h.model) server.model = h.model;
+    if (h.defaultFlash) server.defaultFlash = h.defaultFlash;
     if (Array.isArray(h.models) && h.models.length) server.models = h.models;
-    fillModels([]);
+    fillModels([], { selected: getModel() });
   } catch {}
   silentKeyCheck();
 }
